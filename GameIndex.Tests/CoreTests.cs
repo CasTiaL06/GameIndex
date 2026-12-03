@@ -324,3 +324,42 @@ public class SteamAchievementHtmlTests
     [Fact] public void Html_PrivateProfile_IsUnavailable() =>
         Assert.False(SteamIntegration.ParseCommunityAchievementsHtml("<html>This profile is private.</html>").Ok);
 }
+
+
+public class SteamLocalStatsTests
+{
+    private static void Write(BinaryWriter w, Dictionary<string, object> d)
+    {
+        foreach (var (k, v) in d)
+        {
+            switch (v)
+            {
+                case Dictionary<string, object> sub: w.Write((byte)0); w.Write(System.Text.Encoding.UTF8.GetBytes(k)); w.Write((byte)0); Write(w, sub); break;
+                case string s: w.Write((byte)1); w.Write(System.Text.Encoding.UTF8.GetBytes(k)); w.Write((byte)0); w.Write(System.Text.Encoding.UTF8.GetBytes(s)); w.Write((byte)0); break;
+                case int i: w.Write((byte)2); w.Write(System.Text.Encoding.UTF8.GetBytes(k)); w.Write((byte)0); w.Write(i); break;
+            }
+        }
+        w.Write((byte)8);
+    }
+
+    private static byte[] Bytes(Dictionary<string, object> d) { using var ms = new MemoryStream(); using var w = new BinaryWriter(ms); Write(w, d); w.Flush(); return ms.ToArray(); }
+
+    [Fact] public void BinaryVdf_ParsesNestedStringsAndInts()
+    {
+        var parsed = BinaryVdf.Parse(Bytes(new() { ["root"] = new Dictionary<string, object> { ["name"] = "x", ["n"] = 42 } }));
+        var root = (Dictionary<string, object>)parsed["root"];
+        Assert.Equal("x", root["name"]); Assert.Equal(42, root["n"]);
+    }
+
+    [Fact] public void LocalStats_UnlockedBitsMatchTheProgressFile()
+    {
+        Dictionary<string, object> Bit(string api, string name) => new() { ["name"] = api, ["display"] = new Dictionary<string, object> { ["name"] = new Dictionary<string, object> { ["english"] = name }, ["desc"] = new Dictionary<string, object> { ["english"] = "d" } }, ["icon"] = "hash" };
+        var schema = new Dictionary<string, object> { ["730"] = new Dictionary<string, object> { ["stats"] = new Dictionary<string, object> { ["1"] = new Dictionary<string, object> { ["bits"] = new Dictionary<string, object> { ["0"] = Bit("ACH_A", "Alpha"), ["1"] = Bit("ACH_B", "Beta"), ["2"] = Bit("ACH_C", "Gamma") } } } } };
+        var user = new Dictionary<string, object> { ["cache"] = new Dictionary<string, object> { ["1"] = new Dictionary<string, object> { ["data"] = 5 } } };   // 0b101: bits 0 and 2 unlocked
+        var r = SteamLocalStats.Build(BinaryVdf.Parse(Bytes(schema)), BinaryVdf.Parse(Bytes(user)), "730");
+        Assert.True(r.Ok);
+        Assert.Equal(new[] { true, false, true }, r.Value!.Items.Select(i => i.Unlocked).ToArray());
+        Assert.Equal("Alpha", r.Value.Items[0].Name);
+        Assert.EndsWith("hash.jpg", r.Value.Items[0].IconUrl);
+    }
+}

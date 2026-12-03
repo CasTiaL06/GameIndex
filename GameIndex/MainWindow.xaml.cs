@@ -170,6 +170,27 @@ public sealed partial class MainWindow : Window
     }
 
     // ---------- appearance ----------
+    private string _brandKey = "";
+
+    /// <summary>Tray icon, window/taskbar icon and in-app logo: the built-in design or the user's imported icon.</summary>
+    private void ApplyBrandIcon()
+    {
+        var name = _h.Settings.Current.CustomAppIcon;
+        var dir = _h.Paths.CustomIconsDir;
+        var custom = !string.IsNullOrEmpty(name) && File.Exists(Path.Combine(dir, name + ".ico"));
+        var key = custom ? name : "default";
+        if (key == _brandKey) return;
+        _brandKey = key;
+        var ico = custom ? Path.Combine(dir, name + ".ico") : Path.Combine(AppContext.BaseDirectory, "Assets", "GameIndex.ico");
+        var png = custom ? Path.Combine(dir, name + ".png") : Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", "logo.png");
+        try
+        {
+            if (File.Exists(ico)) { AppWindow.SetIcon(ico); _tray.SetIconFromFile(ico); }
+            if (File.Exists(png)) { var bi = new BitmapImage(new Uri(png)) { DecodePixelWidth = 256 }; IntroLogo.Source = bi; TitleLogo.Source = bi; }
+        }
+        catch (Exception ex) { Log.Warn("Could not apply the app icon: " + ex.Message); }
+    }
+
     private void ApplyLanguage()
     {
         var code = _h.Settings.Current.Language;
@@ -201,6 +222,7 @@ public sealed partial class MainWindow : Window
         DimOverlay.Opacity = Math.Clamp(s.BackgroundDimPercent / 100.0, 0, 0.9);
         UpdateSidebar();
         _tray.Show();                                  // the tray icon is always present (left click = show/hide)
+        ApplyBrandIcon();
         ApplyShell();
         _currentBg = null; UpdateBackground(false);
     }
@@ -575,9 +597,11 @@ public sealed partial class MainWindow : Window
         _syncing = true;
         LibraryGrid.SelectedItem = ViewModel.Selected;
         LibraryList.SelectedItem = ViewModel.Selected;
+        LibraryBanner.SelectedItem = ViewModel.Selected;
         _syncing = false;
         if (ViewModel.Selected is not null && LibraryList.Visibility == Visibility.Visible) LibraryList.ScrollIntoView(ViewModel.Selected);
         if (ViewModel.Selected is not null && LibraryGrid.Visibility == Visibility.Visible) LibraryGrid.ScrollIntoView(ViewModel.Selected);
+        if (ViewModel.Selected is not null && LibraryBanner.Visibility == Visibility.Visible) LibraryBanner.ScrollIntoView(ViewModel.Selected);
     }
 
     /// <summary>Slots have a fixed width, so the target scroll offset is computed directly (no layout dependency).</summary>
@@ -622,7 +646,7 @@ public sealed partial class MainWindow : Window
         if (_syncing) return;
         if (e.AddedItems.FirstOrDefault() is GameViewModel v) ViewModel.Select(v);
     }
-    private void Library_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) { if (ReferenceEquals(sender, LibraryList)) ViewModel.Launch(); }
+    private void Library_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) { if (ReferenceEquals(sender, LibraryList) || ReferenceEquals(sender, LibraryBanner)) ViewModel.Launch(); }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
     {
@@ -649,7 +673,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateMirror(ImageSource? src)
     {
-        if (_h.Settings.Current.ArtFit == "fill" || src is not BitmapImage bi) { _heroAspect = 0; BgMirror.Source = null; BgMirror.Visibility = Visibility.Collapsed; return; }
+        if (_h.Settings.Current.ArtFit == "fill" || src is not BitmapImage bi) { _heroAspect = 0; BgMirror.Source = null; BgMirror.Visibility = Visibility.Collapsed; MirrorFade.Visibility = Visibility.Collapsed; return; }
         BgMirror.Source = src;
         void Apply() { if (bi.PixelWidth > 0) { _heroAspect = (double)bi.PixelHeight / bi.PixelWidth; LayoutMirror(); } }
         if (bi.PixelWidth > 0) Apply();
@@ -660,9 +684,10 @@ public sealed partial class MainWindow : Window
     {
         var w = BackgroundHost.ActualWidth; var hostH = BackgroundHost.ActualHeight;
         var h = w * _heroAspect;
-        if (_heroAspect <= 0 || w <= 0 || h >= hostH - 4) { BgMirror.Visibility = Visibility.Collapsed; return; }   // the image already fills the window
+        if (_heroAspect <= 0 || w <= 0 || h >= hostH - 4) { BgMirror.Visibility = Visibility.Collapsed; MirrorFade.Visibility = Visibility.Collapsed; return; }   // the image already fills the window
         BgMirror.Width = w; BgMirror.Height = h; BgMirror.Margin = new Thickness(0, h - 1, 0, 0);
         BgMirror.Visibility = Visibility.Visible;
+        MirrorFade.Width = w; MirrorFade.Height = h; MirrorFade.Margin = new Thickness(0, h - 1, 0, 0); MirrorFade.Visibility = Visibility.Visible;
     }
     private void ScanButton_Click(object sender, RoutedEventArgs e) => _ = ViewModel.ScanNowAsync();
     private async void AddButton_Click(object sender, RoutedEventArgs e) => await ShowEditDialogAsync(null, null);

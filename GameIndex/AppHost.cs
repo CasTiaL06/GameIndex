@@ -38,7 +38,12 @@ public sealed class AppHost : IDisposable
         db.Initialize();
         db.AutoBackup(settings.Current.BackupDirectory);
 
-        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        var cookies = new System.Net.CookieContainer();
+        var steamCommunity = new Uri("https://steamcommunity.com");
+        foreach (var (k, v) in new[] { ("birthtime", "-2208988799"), ("lastagecheckage", "1-0-1900"), ("wants_mature_content", "1"), ("Steam_Language", "english") })
+            cookies.Add(steamCommunity, new System.Net.Cookie(k, v));      // mature-content games are otherwise redirected to an age gate
+        var handler = new HttpClientHandler { CookieContainer = cookies, UseCookies = true, AutomaticDecompression = System.Net.DecompressionMethods.All };
+        var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("GameIndex/1.0");
 
         var integrations = new List<IPlatformIntegration>

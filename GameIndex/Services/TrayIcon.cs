@@ -13,6 +13,8 @@ internal sealed class TrayIcon : IDisposable
     [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(IntPtr h, SubclassProc p, UIntPtr id);
     [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr h, uint msg, IntPtr w, IntPtr l);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIconW(uint msg, ref NOTIFYICONDATA d);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImageW(IntPtr inst, string name, uint type, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint ExtractIconEx(string file, int index, IntPtr[]? large, IntPtr[]? small, uint n);
     [DllImport("user32.dll")] private static extern IntPtr CreatePopupMenu();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool AppendMenu(IntPtr m, uint flags, UIntPtr id, string? text);
@@ -37,6 +39,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly IntPtr _hwnd;
     private readonly SubclassProc _proc; // keep alive
     private bool _added;
+    private IntPtr _hIcon;
 
     public event Action? OpenRequested, ToggleRequested, ScanRequested, ToggleIconRequested, ExitRequested;
     /// <summary>Whether the floating desktop icon is currently shown (menu text).</summary>
@@ -50,8 +53,20 @@ internal sealed class TrayIcon : IDisposable
         SetWindowSubclass(_hwnd, _proc, (UIntPtr)1, UIntPtr.Zero);
         var small = new IntPtr[1];
         ExtractIconEx(Environment.ProcessPath ?? "", 0, null, small, 1);
-        var d = new NOTIFYICONDATA { cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(), hWnd = _hwnd, uID = 1, uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage = WM_TRAY, hIcon = small[0], szTip = "GameIndex", szInfo = "", szInfoTitle = "" };
+        var d = new NOTIFYICONDATA { cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(), hWnd = _hwnd, uID = 1, uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage = WM_TRAY, hIcon = _hIcon != IntPtr.Zero ? _hIcon : small[0], szTip = "GameIndex", szInfo = "", szInfoTitle = "" };
         _added = Shell_NotifyIconW(NIM_ADD, ref d);
+    }
+
+    /// <summary>Replaces the tray icon with an .ico file (custom or default) - also while the icon is already shown.</summary>
+    public void SetIconFromFile(string icoPath)
+    {
+        var size = Math.Max(16, GetSystemMetrics(49 /* SM_CXSMICON */));
+        var h = LoadImageW(IntPtr.Zero, icoPath, 1 /* IMAGE_ICON */, size, size, 0x10 /* LR_LOADFROMFILE */);
+        if (h == IntPtr.Zero) return;
+        _hIcon = h;
+        if (!_added) return;
+        var d = new NOTIFYICONDATA { cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(), hWnd = _hwnd, uID = 1, uFlags = NIF_ICON, hIcon = h, szTip = "", szInfo = "", szInfoTitle = "" };
+        Shell_NotifyIconW(1 /* NIM_MODIFY */, ref d);
     }
 
     public void Hide()

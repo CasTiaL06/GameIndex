@@ -17,6 +17,48 @@ public sealed partial class SettingsView : UserControl
 
     private void Close_Click(object sender, RoutedEventArgs e) => _close();
     private void ResetIcon_Click(object sender, RoutedEventArgs e) => Vm.RequestResetIcon();
+
+    private async void ImportFloatingIcon_Click(object sender, RoutedEventArgs e)
+    {
+        var f = await Platform.PickFileAsync(_window, IconTools.SupportedExtensions);
+        if (f is null) return;
+        try
+        {
+            var id = await Task.Run(() => IconTools.ImportFloating(f, AppHost.Instance.Paths.CustomIconsDir));
+            Vm.RefreshIconStyles(id);
+            Vm.SelectStyle(id);
+            Vm.Message = Loc.T("Icon imported and selected.");
+        }
+        catch (Exception ex) { Vm.Message = Loc.T("Could not import that image: ") + ex.Message; }
+    }
+
+    private void RemoveCustomIcon_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Vm.RemoveSelectedCustom()) Vm.Message = Loc.T("Select an imported (custom) icon first.");
+    }
+
+    private async void ChooseAppIcon_Click(object sender, RoutedEventArgs e)
+    {
+        var f = await Platform.PickFileAsync(_window, IconTools.SupportedExtensions);
+        if (f is null) return;
+        try
+        {
+            var dir = AppHost.Instance.Paths.CustomIconsDir;
+            var old = Vm.CustomAppIcon;
+            var name = await Task.Run(() => IconTools.ImportApp(f, dir));
+            Vm.CustomAppIcon = name;
+            if (!string.IsNullOrEmpty(old)) IconTools.DeleteApp(dir, old);
+            Vm.Message = Loc.T("Icon imported and selected.");
+        }
+        catch (Exception ex) { Vm.Message = Loc.T("Could not import that image: ") + ex.Message; }
+    }
+
+    private void ResetAppIcon_Click(object sender, RoutedEventArgs e)
+    {
+        var old = Vm.CustomAppIcon;
+        Vm.CustomAppIcon = "";
+        if (!string.IsNullOrEmpty(old)) IconTools.DeleteApp(AppHost.Instance.Paths.CustomIconsDir, old);
+    }
     private void TestSound_Click(object sender, RoutedEventArgs e) => Vm.PreviewStartupSound();
 
     private void AccentPicker_ColorChanged(ColorPicker sender, ColorChangedEventArgs args) =>

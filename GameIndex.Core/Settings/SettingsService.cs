@@ -29,7 +29,8 @@ public sealed class AppSettings
     public int FloatingSize { get; set; } = 84;             // orb diameter in DIP
     public int FloatingOpacity { get; set; } = 92;          // percent
     public string FloatingStyle { get; set; } = "g_ref";    // g_ref | g_play | g_neon | g_gradient | g_orb | g_hex | g_shield | g_minimal | planet | crystal | star | atom | pad | ember
-    public string FloatingAnimation { get; set; } = "classic"; // classic | breathe | float | flip | orbit | ripples | sparkle | jelly
+    public string FloatingAnimation { get; set; } = "classic"; // classic | breathe | float | flip | orbit | ripples | sparkle | jelly | off (static)
+    public string CustomAppIcon { get; set; } = "";         // base name of an imported app/tray icon in Assets/CustomIcons ("" = built-in)
     public bool KeepRunningInBackground { get; set; } = true; // closing the window keeps tray + desktop icon + tracking alive
     public string StartupSound { get; set; } = "aurora";    // aurora | crystal | deep | pulse | retro | zen | off
     public int MaterialVisibility { get; set; } = 25;       // 0-100: how much of the Mica/Acrylic backdrop shows through the artwork layer

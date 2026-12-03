@@ -60,6 +60,8 @@ public sealed class Game
     public DateTime? DlcUpdatedUtc { get; set; }
     /// <summary>"platform" = reported by the platform, "folders" = estimated from DLC folders in the game directory.</summary>
     public string? DlcSource { get; set; }
+    /// <summary>Why achievements are unavailable (shown to the user); null when they were read fine.</summary>
+    public string? AchError { get; set; }
     public DateTime? StatsUpdatedUtc { get; set; }
 
     public string PlatformName => !string.IsNullOrWhiteSpace(CustomPlatformName) ? CustomPlatformName! : PlatformIds.DisplayName(PlatformId);

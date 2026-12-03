@@ -86,7 +86,8 @@ public sealed partial class Db
             ('standalone','Standalone'),('manual','Manual');
         INSERT INTO integrations(platform_id) SELECT id FROM platforms;
         """,
-        "ALTER TABLE games ADD COLUMN dlc_source TEXT;"
+        "ALTER TABLE games ADD COLUMN dlc_source TEXT;",
+        "ALTER TABLE games ADD COLUMN ach_error TEXT;"
     ];
 
     public void Initialize()
@@ -162,7 +163,7 @@ public sealed partial class Db
             ImportedLastPlayedUtc = Dt(L("imported_last_played_ts")),
             LocalPlaytimeSeconds = L("local_total") ?? 0, LocalLastPlayedUtc = Dt(L("local_last")),
             AchUnlocked = (int?)L("ach_unlocked"), AchTotal = (int?)L("ach_total"), AchUpdatedUtc = Dt(L("ach_updated_ts")),
-            DlcInstalled = (int?)L("dlc_installed"), DlcUpdatedUtc = Dt(L("dlc_updated_ts")), DlcSource = S("dlc_source"), StatsUpdatedUtc = Dt(L("stats_updated_ts"))
+            DlcInstalled = (int?)L("dlc_installed"), DlcUpdatedUtc = Dt(L("dlc_updated_ts")), DlcSource = S("dlc_source"), AchError = S("ach_error"), StatsUpdatedUtc = Dt(L("stats_updated_ts"))
         };
     }
 
@@ -325,19 +326,19 @@ public sealed partial class Db
             """, ("@p", playtimeSeconds), ("@lp", lastPlayedTs), ("@now", Format.NowUnix()), ("@id", id));
     }
 
-    public void SetAchievements(long id, IReadOnlyList<AchievementRecord>? items)
+    public void SetAchievements(long id, IReadOnlyList<AchievementRecord>? items, string? error = null)
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
         Exec(c, "DELETE FROM achievements WHERE game_id=@id", ("@id", id));
         if (items is null)
-            Exec(c, "UPDATE games SET ach_unlocked=NULL, ach_total=NULL, ach_updated_ts=@t WHERE id=@id", ("@t", Format.NowUnix()), ("@id", id));
+            Exec(c, "UPDATE games SET ach_unlocked=NULL, ach_total=NULL, ach_updated_ts=@t, ach_error=@e WHERE id=@id", ("@t", Format.NowUnix()), ("@e", error), ("@id", id));
         else
         {
             foreach (var a in items)
                 Exec(c, "INSERT OR REPLACE INTO achievements(game_id,api_name,name,description,icon_url,icon_gray_url,unlocked,unlock_ts) VALUES(@g,@a,@n,@d,@i,@ig,@u,@ut)",
                     ("@g", id), ("@a", a.ApiName), ("@n", a.Name), ("@d", a.Description), ("@i", a.IconUrl), ("@ig", a.IconGrayUrl), ("@u", a.Unlocked ? 1 : 0), ("@ut", Ts(a.UnlockedUtc)));
-            Exec(c, "UPDATE games SET ach_unlocked=@u, ach_total=@t, ach_updated_ts=@now WHERE id=@id",
+            Exec(c, "UPDATE games SET ach_unlocked=@u, ach_total=@t, ach_updated_ts=@now, ach_error=NULL WHERE id=@id",
                 ("@u", items.Count(i => i.Unlocked)), ("@t", items.Count), ("@now", Format.NowUnix()), ("@id", id));
         }
         tx.Commit();

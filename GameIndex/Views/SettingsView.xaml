@@ -73,7 +73,7 @@
                     <Slider Header="Desktop icon opacity (%)" Minimum="25" Maximum="100" Value="{x:Bind Vm.FloatingOpacity, Mode=TwoWay}" Width="420" HorizontalAlignment="Left" />
                     <ComboBox Header="Desktop icon animation" SelectedIndex="{x:Bind Vm.FloatingAnimationIndex, Mode=TwoWay}" Width="320">
                         <ComboBoxItem Content="Classic (ripples + float)" /><ComboBoxItem Content="Breathe" /><ComboBoxItem Content="Float" /><ComboBoxItem Content="Flip" />
-                        <ComboBoxItem Content="Orbit" /><ComboBoxItem Content="Ripples" /><ComboBoxItem Content="Sparkle" /><ComboBoxItem Content="Jelly" />
+                        <ComboBoxItem Content="Orbit" /><ComboBoxItem Content="Ripples" /><ComboBoxItem Content="Sparkle" /><ComboBoxItem Content="Jelly" /><ComboBoxItem Content="None (static)" />
                     </ComboBox>
                     <TextBlock Text="Desktop icon style" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" />
                     <GridView ItemsSource="{x:Bind Vm.IconStyles}" SelectedIndex="{x:Bind Vm.FloatingStyleIndex, Mode=TwoWay}" SelectionMode="Single" MaxWidth="620" HorizontalAlignment="Left">
@@ -86,6 +86,26 @@
                             </DataTemplate>
                         </GridView.ItemTemplate>
                     </GridView>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button Content="Import custom desktop icon…" Click="ImportFloatingIcon_Click" />
+                        <Button Content="Remove selected custom icon" Click="RemoveCustomIcon_Click" />
+                    </StackPanel>
+                    <TextBlock Text="Any PNG, JPG, BMP, GIF or ICO works. The picture is fitted into a square with its aspect ratio kept; transparent PNGs look best." FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" />
+
+                    <TextBlock Text="App and tray icon" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,12,0,0" />
+                    <StackPanel Orientation="Horizontal" Spacing="14">
+                        <Border Width="64" Height="64" CornerRadius="16" Background="{StaticResource ElevatedPanelBrush}" BorderBrush="{StaticResource NeonBorderBrush}" BorderThickness="1">
+                            <Image Source="{x:Bind Vm.AppIconPreview, Mode=OneWay}" Margin="6" Stretch="Uniform" />
+                        </Border>
+                        <StackPanel Spacing="6" VerticalAlignment="Center">
+                            <TextBlock Text="{x:Bind Vm.AppIconStatus, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Choose icon…" Click="ChooseAppIcon_Click" />
+                                <Button Content="Reset to default" Click="ResetAppIcon_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
+                    <TextBlock Text="Changes the tray icon, the window and taskbar icon and the logo inside GameIndex. The icon of GameIndex.exe in File Explorer is built into the file and cannot be changed while the app runs." FontSize="11" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}" />
                     <ToggleSwitch Header="Hide the desktop icon while GameIndex is open" IsOn="{x:Bind Vm.FloatingHideWhenOpen, Mode=TwoWay}" />
                     <Button Content="Reset icon position" Click="ResetIcon_Click" />
                     <ToggleSwitch Header="Sounds (startup, open and close)" IsOn="{x:Bind Vm.SoundsEnabled, Mode=TwoWay}" />
@@ -102,7 +122,7 @@
                     <ToggleSwitch Header="Automatic game detection" IsOn="{x:Bind Vm.AutoDetect, Mode=TwoWay}" />
                     <NumberBox Header="Scan interval (minutes)" Minimum="1" Maximum="1440" SpinButtonPlacementMode="Inline" Value="{x:Bind Vm.ScanInterval, Mode=TwoWay}" Width="200" HorizontalAlignment="Left" />
                     <ComboBox Header="Default library view" SelectedIndex="{x:Bind Vm.DefaultViewIndex, Mode=TwoWay}" Width="260">
-                        <ComboBoxItem Content="Carousel" /><ComboBoxItem Content="Grid" /><ComboBoxItem Content="List" />
+                        <ComboBoxItem Content="Carousel" /><ComboBoxItem Content="Grid" /><ComboBoxItem Content="List" /><ComboBoxItem Content="Banner" />
                     </ComboBox>
                     <ToggleSwitch Header="Automatic metadata refresh (DLC, achievements, platform playtime)" IsOn="{x:Bind Vm.AutoMetadata, Mode=TwoWay}" />
 

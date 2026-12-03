@@ -9,7 +9,7 @@ using Microsoft.UI.Xaml;
 
 namespace GameIndex.ViewModels;
 
-public enum ViewMode { Carousel, Grid, List }
+public enum ViewMode { Carousel, Grid, List, Banner }
 public enum SortMode { RecentlyPlayed, Alphabetical, MostPlayed, LeastPlayed, RecentlyAdded, LargestGames, AchievementCompletion }
 
 /// <summary>Sidebar entry. In the compact (icon-only) sidebar labels and header texts are hidden, headers become thin dividers, and a tooltip names the item.</summary>
@@ -77,6 +77,7 @@ public sealed partial class MainViewModel : ObservableObject
     public Visibility CarouselVisibility => ViewMode == ViewMode.Carousel ? Visibility.Visible : Visibility.Collapsed;
     public Visibility GridVisibility => ViewMode == ViewMode.Grid ? Visibility.Visible : Visibility.Collapsed;
     public Visibility ListVisibility => ViewMode == ViewMode.List ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility BannerVisibility => ViewMode == ViewMode.Banner ? Visibility.Visible : Visibility.Collapsed;
     public Visibility SortVisibility => Section is "recent" or "mostplayed" or "added" ? Visibility.Collapsed : Visibility.Visible;
 
     public MainViewModel(AppHost host, DispatcherQueue dq)
@@ -160,7 +161,7 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnPlatformFilterChanged(string value) => ApplyFilters();
     partial void OnCategoryFilterChanged(string value) => ApplyFilters();
     partial void OnSectionChanged(string value) { OnPropertyChanged(nameof(SortVisibility)); ApplyFilters(); }
-    partial void OnViewModeChanged(ViewMode value) { OnPropertyChanged(nameof(CarouselVisibility)); OnPropertyChanged(nameof(GridVisibility)); OnPropertyChanged(nameof(ListVisibility)); }
+    partial void OnViewModeChanged(ViewMode value) { OnPropertyChanged(nameof(CarouselVisibility)); OnPropertyChanged(nameof(GridVisibility)); OnPropertyChanged(nameof(ListVisibility)); OnPropertyChanged(nameof(BannerVisibility)); }
 
     private static string Title(string section) => section switch
     {
@@ -346,7 +347,7 @@ public sealed partial class MainViewModel : ObservableObject
             Sessions.Add(new SessionItem(s.StartUtc.ToLocalTime().ToString("g", CultureInfo.CurrentCulture), Loc.Duration((long)s.Duration.TotalSeconds),
                 s.EndUtc is null ? Loc.T("In progress") : (s.Recovered ? Loc.T("Recovered after unexpected shutdown") : "")));
         var g = Selected?.Model;
-        AchievementsNote = ach.Count > 0 ? "" : (Selected?.AchievementsDetail ?? "");
+        AchievementsNote = ach.Count > 0 ? "" : (Selected?.Model.AchError ?? Selected?.AchievementsDetail ?? "");   // full reason in the details page
         DlcNote = dlc.Count > 0 ? Loc.T("Owned-but-not-installed DLC is not exposed by this platform; only installed DLC is listed.") :
             (Selected?.DlcDetail ?? "");
     }

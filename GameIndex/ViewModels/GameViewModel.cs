@@ -3,6 +3,7 @@ using GameIndex.Core;
 using GameIndex.Core.Integrations;
 using GameIndex.Core.Models;
 using GameIndex.Services;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 
@@ -15,8 +16,8 @@ public sealed partial class GameViewModel : ObservableObject
 
     private readonly Action<GameViewModel> _select, _launch;
     private string? _coverPath, _bgPath, _iconPath;
-    private string? _artPath;
-    private BitmapImage? _cover, _bg, _icon, _art;
+    private string? _artPath, _bannerPath;
+    private BitmapImage? _cover, _bg, _icon, _art, _banner;
 
     public Game Model { get; private set; }
 
@@ -56,6 +57,14 @@ public sealed partial class GameViewModel : ObservableObject
     public ImageSource? IconImage => Load(Model.IconPath, ref _iconPath, ref _icon, 128);
     public bool HasCover => CoverImage is not null;
 
+    // ---- list view thumbnail and banner view
+    public ImageSource? ListThumb => CoverImage ?? IconImage;
+    public Visibility NoThumbVisibility => ListThumb is null ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>Wide hero image at a modest decode size (many banners can be on screen).</summary>
+    public ImageSource? BannerImage => Load(Model.BackgroundPath, ref _bannerPath, ref _banner, 640);
+    public Visibility BannerHeroVisibility => BannerImage is null ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility BannerArtVisibility => BannerImage is null ? Visibility.Visible : Visibility.Collapsed;
+
     public long Id => Model.Id;
     public string Title => Model.Title;
     public string PlatformName => Model.PlatformName;
@@ -91,6 +100,8 @@ public sealed partial class GameViewModel : ObservableObject
             if (Model.AchUnlocked is int u && Model.AchTotal is int t && t > 0) return Loc.F("{0}% COMPLETED", (int)Math.Round(u * 100.0 / t));
             if (Model.IsManual) return Loc.T("Manual game");
             if (Model.PlatformId != PlatformIds.Steam) return Loc.F("Not exposed by {0}", Model.PlatformName);
+            if (!string.IsNullOrWhiteSpace(Model.AchError))                                    // the real reason, not a guess
+                return Model.AchError!.Length > 120 ? Model.AchError[..117] + "…" : Model.AchError;
             return Loc.T("No data: set your Steam profile's Game details to Public");
         }
     }

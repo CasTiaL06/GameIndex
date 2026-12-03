@@ -23,6 +23,18 @@
             <SolidColorBrush x:Key="OnArtTextBrush" Color="#F2F4F8" />
             <SolidColorBrush x:Key="OnArtSecondaryBrush" Color="#C3CAD6" />
 
+            <!-- Scrollbars: no backplate, only a translucent thumb -->
+            <SolidColorBrush x:Key="ScrollBarTrackFill" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarTrackFillPointerOver" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarTrackStroke" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarTrackStrokePointerOver" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarBackground" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarBackgroundPointerOver" Color="Transparent" />
+            <SolidColorBrush x:Key="ScrollBarThumbFill" Color="#66FFFFFF" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillPointerOver" Color="#99FFFFFF" />
+            <SolidColorBrush x:Key="ScrollBarThumbFillPressed" Color="#CCFFFFFF" />
+            <SolidColorBrush x:Key="ScrollBarPanningThumbBackground" Color="#99FFFFFF" />
+
             <!-- Neon glass language: cyan -> electric blue -> violet edges (accent stop follows the user's accent colour) -->
             <LinearGradientBrush x:Key="NeonBorderBrush" StartPoint="0,0" EndPoint="1,1">
                 <GradientStop Color="#9965D9FF" Offset="0" />

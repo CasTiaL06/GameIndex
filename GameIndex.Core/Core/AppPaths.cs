@@ -15,6 +15,8 @@ public sealed class AppPaths
     public string CoversDir => Path.Combine(Root, "Assets", "Covers");
     public string BackgroundsDir => Path.Combine(Root, "Assets", "Backgrounds");
     public string IconsDir => Path.Combine(Root, "Assets", "Icons");
+    /// <summary>User-imported icons (floating icon styles, app/tray icon). Inside the portable folder.</summary>
+    public string CustomIconsDir => Path.Combine(Root, "Assets", "CustomIcons");
     public string SettingsDir => Path.Combine(Root, "Settings");
     public string CacheDir => Path.Combine(Root, "Cache");
     public string LogsDir => Path.Combine(Root, "Logs");
@@ -37,7 +39,7 @@ public sealed class AppPaths
     {
         try
         {
-            foreach (var d in new[] { DataDir, BackupsDir, CoversDir, BackgroundsDir, IconsDir, SettingsDir, CacheDir, LogsDir })
+            foreach (var d in new[] { DataDir, BackupsDir, CoversDir, BackgroundsDir, IconsDir, CustomIconsDir, SettingsDir, CacheDir, LogsDir })
                 Directory.CreateDirectory(d);
             var probe = Path.Combine(DataDir, ".write-test");
             File.WriteAllText(probe, "ok");

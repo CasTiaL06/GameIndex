@@ -301,9 +301,19 @@ public sealed class SteamIntegration : PlatformIntegrationBase
             apiResult = await ApiAchievementsAsync(g, x, steamId, ct);
             if (apiResult.Ok) return apiResult;
         }
-        if (DateTime.UtcNow < _privateUntil) return Result<AchievementData>.Fail("Your Steam profile is private. Set Game details to Public (no API key needed).");
-        var community = await CommunityAchievementsAsync(g, x, steamId, ct);
-        return community.Ok ? community : (apiResult ?? community);
+        Result<AchievementData> community;
+        if (DateTime.UtcNow < _privateUntil) community = Result<AchievementData>.Fail("Your Steam profile is private. Set Game details to Public (no API key needed).");
+        else community = await CommunityAchievementsAsync(g, x, steamId, ct);
+        if (community.Ok) return community;
+
+        // Fallback that needs no network at all: the Steam client's own cache
+        if (steam is not null && long.TryParse(steamId, out var id64))
+        {
+            var local = SteamLocalStats.Read(steam, (id64 - SteamId64Base).ToString(), g.ExternalId);
+            if (local.Ok) return local;
+            return Result<AchievementData>.Fail($"{(apiResult ?? community).Reason} Local cache: {local.Reason}");
+        }
+        return apiResult ?? community;
     }
 
     public static Result<AchievementData> ParseCommunityAchievements(string xml)

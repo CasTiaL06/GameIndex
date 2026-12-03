@@ -19,9 +19,19 @@
                 </Rectangle.Fill>
             </Rectangle>
             <!-- reflection of the hero image below it: fills the lower half of tall/maximized windows in "fit" mode -->
-            <Image x:Name="BgMirror" Stretch="Uniform" VerticalAlignment="Top" HorizontalAlignment="Center" Opacity="0.40" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
+            <Image x:Name="BgMirror" Stretch="Uniform" VerticalAlignment="Top" HorizontalAlignment="Center" Opacity="1" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
                 <Image.RenderTransform><ScaleTransform ScaleY="-1" /></Image.RenderTransform>
             </Image>
+            <!-- the reflection starts at full brightness (no step at the seam) and fades into the dark scene -->
+            <Rectangle x:Name="MirrorFade" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                        <GradientStop Color="#000B0D12" Offset="0" />
+                        <GradientStop Color="#880B0D12" Offset="0.45" />
+                        <GradientStop Color="#EE0B0D12" Offset="1" />
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
             <Image x:Name="BgA" Stretch="UniformToFill" />
             <Image x:Name="BgB" Stretch="UniformToFill" Opacity="0" />
             <!-- No wide background available: show the cover/icon completely (Uniform = fitted, never zoomed or cropped) -->
@@ -149,6 +159,7 @@
                             <SelectorBarItem Text="Carousel" IsSelected="True"><SelectorBarItem.Icon><FontIcon Glyph="&#xE8A9;" /></SelectorBarItem.Icon></SelectorBarItem>
                             <SelectorBarItem Text="Grid"><SelectorBarItem.Icon><FontIcon Glyph="&#xE80A;" /></SelectorBarItem.Icon></SelectorBarItem>
                             <SelectorBarItem Text="List"><SelectorBarItem.Icon><FontIcon Glyph="&#xE8FD;" /></SelectorBarItem.Icon></SelectorBarItem>
+                            <SelectorBarItem Text="Banner"><SelectorBarItem.Icon><FontIcon Glyph="&#xE71D;" /></SelectorBarItem.Icon></SelectorBarItem>
                         </SelectorBar>
                     </StackPanel>
                 </Grid>
@@ -240,19 +251,53 @@
                               SelectionMode="Single" Padding="28,0,28,16" SelectionChanged="LibraryList_SelectionChanged" DoubleTapped="Library_DoubleTapped">
                         <ListView.ItemTemplate>
                             <DataTemplate x:DataType="vm:GameViewModel">
-                                <Grid Height="52" ColumnSpacing="12">
+                                <Grid Height="64" ColumnSpacing="14">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" /><ColumnDefinition Width="140" /><ColumnDefinition Width="190" /><ColumnDefinition Width="90" /><ColumnDefinition Width="140" />
+                                        <ColumnDefinition Width="46" /><ColumnDefinition Width="*" /><ColumnDefinition Width="140" /><ColumnDefinition Width="190" /><ColumnDefinition Width="90" /><ColumnDefinition Width="140" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{x:Bind Title}" VerticalAlignment="Center" FontSize="15" TextTrimming="CharacterEllipsis" Foreground="{StaticResource OnArtTextBrush}" />
-                                    <TextBlock Grid.Column="1" Text="{x:Bind PlatformName}" VerticalAlignment="Center" Foreground="{StaticResource OnArtSecondaryBrush}" />
-                                    <TextBlock Grid.Column="2" Text="{x:Bind PlaytimeText, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{StaticResource OnArtSecondaryBrush}" />
-                                    <TextBlock Grid.Column="3" Text="{x:Bind SizeText, Mode=OneWay}" VerticalAlignment="Center" Foreground="{StaticResource OnArtSecondaryBrush}" />
-                                    <TextBlock Grid.Column="4" Text="{x:Bind LastPlayedText, Mode=OneWay}" VerticalAlignment="Center" Foreground="{StaticResource OnArtSecondaryBrush}" />
+                                    <Border Width="42" Height="56" CornerRadius="10" HorizontalAlignment="Center" VerticalAlignment="Center" Background="{StaticResource ElevatedPanelBrush}" BorderBrush="{StaticResource BorderSoftBrush}" BorderThickness="1">
+                                        <Grid>
+                                            <Image Source="{x:Bind ListThumb, Mode=OneWay}" Stretch="Uniform" Margin="3" />
+                                            <TextBlock Text="{x:Bind Monogram}" Visibility="{x:Bind NoThumbVisibility, Mode=OneWay}" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource OnArtTextBrush}" />
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Title}" VerticalAlignment="Center" FontSize="15" TextTrimming="CharacterEllipsis" Foreground="{StaticResource OnArtTextBrush}" />
+                                    <TextBlock Grid.Column="2" Text="{x:Bind PlatformName}" VerticalAlignment="Center" Foreground="{StaticResource OnArtSecondaryBrush}" />
+                                    <TextBlock Grid.Column="3" Text="{x:Bind PlaytimeText, Mode=OneWay}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{StaticResource OnArtSecondaryBrush}" />
+                                    <TextBlock Grid.Column="4" Text="{x:Bind SizeText, Mode=OneWay}" VerticalAlignment="Center" Foreground="{StaticResource OnArtSecondaryBrush}" />
+                                    <TextBlock Grid.Column="5" Text="{x:Bind LastPlayedText, Mode=OneWay}" VerticalAlignment="Center" Foreground="{StaticResource OnArtSecondaryBrush}" />
                                 </Grid>
                             </DataTemplate>
                         </ListView.ItemTemplate>
                     </ListView>
+
+                    <!-- Banner view: wide hero tiles with title and playtime on top -->
+                    <GridView x:Name="LibraryBanner" Visibility="{x:Bind ViewModel.BannerVisibility, Mode=OneWay}" ItemsSource="{x:Bind ViewModel.Games, Mode=OneWay}"
+                              SelectionMode="Single" Padding="28,0,28,16" SelectionChanged="LibraryList_SelectionChanged" DoubleTapped="Library_DoubleTapped">
+                        <GridView.ItemTemplate>
+                            <DataTemplate x:DataType="vm:GameViewModel">
+                                <Grid Width="340" Height="176" Margin="6">
+                                    <Border CornerRadius="22" BorderThickness="1" BorderBrush="{StaticResource NeonBorderBrush}" Background="{StaticResource ElevatedPanelBrush}" />
+                                    <Border CornerRadius="22" Visibility="{x:Bind BannerHeroVisibility, Mode=OneWay}">
+                                        <Border.Background><ImageBrush ImageSource="{x:Bind BannerImage, Mode=OneWay}" Stretch="UniformToFill" /></Border.Background>
+                                    </Border>
+                                    <Image Source="{x:Bind ListThumb, Mode=OneWay}" Stretch="Uniform" Width="92" Height="92" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,16,18,0" Visibility="{x:Bind BannerArtVisibility, Mode=OneWay}" />
+                                    <Border CornerRadius="22">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0.5,0.2" EndPoint="0.5,1">
+                                                <GradientStop Color="#00000000" Offset="0" /><GradientStop Color="#E60B0D12" Offset="1" />
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Bottom" Margin="18,0,18,14" Spacing="2">
+                                        <TextBlock Text="{x:Bind Title}" FontSize="19" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{StaticResource OnArtTextBrush}" />
+                                        <TextBlock FontSize="12" Foreground="{StaticResource OnArtSecondaryBrush}" TextTrimming="CharacterEllipsis"><Run Text="{x:Bind PlatformName}" /><Run Text="  •  " /><Run Text="{x:Bind PlaytimeText, Mode=OneWay}" /></TextBlock>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </GridView.ItemTemplate>
+                    </GridView>
+
 
                     <!-- Empty state (real state, never sample data) -->
                     <StackPanel Visibility="{x:Bind ViewModel.EmptyVisibility, Mode=OneWay}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" MaxWidth="460">

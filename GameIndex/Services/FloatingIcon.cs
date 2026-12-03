@@ -169,6 +169,7 @@ public sealed class FloatingIcon : IDisposable
             if (first) Place(); else SetWindowPos(_hwnd, IntPtr.Zero, center.X - win / 2, center.Y - win / 2, win, win, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         ApplyZOrder();
+        if (IsShown) UpdateTimer();
         Render();
     }
 
@@ -207,9 +208,11 @@ public sealed class FloatingIcon : IDisposable
         _base = _ring = IntPtr.Zero;
         _styleId = id;
         var dir = Path.Combine(AppContext.BaseDirectory, "Assets", "FloatingIcons");
-        if (GdipCreateBitmapFromFile(Path.Combine(dir, id + "_base.png"), out var b) == 0) _base = b;
-        if (GdipCreateBitmapFromFile(Path.Combine(dir, id + "_ring.png"), out var r) == 0) _ring = r;
-        if (_base == IntPtr.Zero && id != "g_neon") { Log.Warn($"Floating icon style '{id}' not found in {dir}; using g_neon"); LoadStyle("g_neon"); return; }
+        var name = id;
+        if (id.StartsWith("custom:", StringComparison.Ordinal)) { dir = AppHost.Instance.Paths.CustomIconsDir; name = id["custom:".Length..]; }   // user-imported icon
+        if (GdipCreateBitmapFromFile(Path.Combine(dir, name + "_base.png"), out var b) == 0) _base = b;
+        if (GdipCreateBitmapFromFile(Path.Combine(dir, name + "_ring.png"), out var r) == 0) _ring = r;
+        if (_base == IntPtr.Zero && id != "g_ref") { Log.Warn($"Floating icon style '{id}' not found in {dir}; using g_ref"); LoadStyle("g_ref"); return; }
         if (_base == IntPtr.Zero) Log.Warn($"Floating icon style '{id}' not found in {dir}");
     }
 
@@ -242,9 +245,14 @@ public sealed class FloatingIcon : IDisposable
         IsShown = true;
         ShowWindow(_hwnd, 4 /* SW_SHOWNOACTIVATE */);
         ApplyZOrder();
-        SetTimer(_hwnd, (UIntPtr)1, 33, IntPtr.Zero);
+        UpdateTimer();
         Render();
     }
+
+    private bool IsStatic => _settings.FloatingAnimation == "off";
+
+    /// <summary>Animated: 30 fps. Static ("None"): a slow tick that only keeps the z-order, no drawing.</summary>
+    private void UpdateTimer() => SetTimer(_hwnd, (UIntPtr)1, IsStatic ? 1000u : 33u, IntPtr.Zero);
 
     public void HideIcon()
     {
@@ -341,6 +349,9 @@ public sealed class FloatingIcon : IDisposable
                     Dot(x, y, orb * (0.03f + 0.03f * (float)tw), (int)(60 * tw), white); Dot(x, y, orb * (0.012f + 0.012f * (float)tw), (int)(255 * tw), white);
                 }
                 break;
+            case "off":                                                               // static icon
+                ringSpeed = 0;
+                break;
             case "jelly":
             {
                 var w = (float)Math.Sin(t * 4.4);
@@ -388,6 +399,7 @@ public sealed class FloatingIcon : IDisposable
         switch (m)
         {
             case WM_TIMER:
+                if (IsStatic) { if (_settings.FloatingMode != "always") ApplyZOrder(); return IntPtr.Zero; }
                 Render();
                 if (++_tick % 45 == 0 && _settings.FloatingMode != "always") ApplyZOrder();   // keep sitting on the desktop layer
                 return IntPtr.Zero;
@@ -402,6 +414,7 @@ public sealed class FloatingIcon : IDisposable
             case WM_MOUSEMOVE:
                 if (!_tracking) { var tme = new TRACKMOUSEEVENT { cbSize = (uint)Marshal.SizeOf<TRACKMOUSEEVENT>(), dwFlags = 2 /* TME_LEAVE */, hwndTrack = h }; TrackMouseEvent(ref tme); _tracking = true; }
                 _hover = true;
+                if (IsStatic && _hoverV < 1f) { _hoverV = 1f; Render(); }          // static mode: only the hover enlargement is drawn
                 if (_pressed)
                 {
                     GetCursorPos(out var c);
@@ -412,6 +425,7 @@ public sealed class FloatingIcon : IDisposable
                 return IntPtr.Zero;
             case WM_MOUSELEAVE:
                 _hover = false; _tracking = false;
+                if (IsStatic) { _hoverV = 0f; Render(); }
                 return IntPtr.Zero;
             case WM_LBUTTONUP:
                 if (_pressed)

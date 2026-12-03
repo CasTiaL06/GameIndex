@@ -49,12 +49,62 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private double _materialVisibility = 25;
     [ObservableProperty] private bool _introAnimation = true;
 
-    public IReadOnlyList<IconStyleItem> IconStyles { get; } = new[]
+    public ObservableCollection<IconStyleItem> IconStyles { get; } = new();
+
+    private static readonly (string Id, string Name)[] BuiltInStyles =
+    [
+        ("g_ref", "Neon G Pad"), ("g_play", "G Play"), ("g_neon", "G Neon"), ("g_gradient", "G Gradient"), ("g_orb", "G Orb"), ("g_hex", "G Hex"),
+        ("g_shield", "G Shield"), ("g_minimal", "G Minimal"), ("planet", "Planet"), ("crystal", "Crystal"), ("star", "Star"), ("atom", "Atom"), ("pad", "Pad"), ("ember", "Ember")
+    ];
+
+    private static ImageSource Preview(string file) => new BitmapImage(new Uri(file)) { DecodePixelWidth = 128 };
+
+    /// <summary>Built-in styles plus the user's imported icons (Assets/CustomIcons/*_base.png). The selection is kept by id, never by position.</summary>
+    public void RefreshIconStyles(string? select = null)
+    {
+        var keep = select ?? SelectedStyleId ?? _h.Settings.Current.FloatingStyle;
+        var was = _loading; _loading = true;                          // the gallery rebuilds itself and briefly reports "no selection"
+        try
         {
-            ("g_ref", "Neon G Pad"), ("g_play", "G Play"), ("g_neon", "G Neon"), ("g_gradient", "G Gradient"), ("g_orb", "G Orb"), ("g_hex", "G Hex"), ("g_shield", "G Shield"), ("g_minimal", "G Minimal"),
-            ("planet", "Planet"), ("crystal", "Crystal"), ("star", "Star"), ("atom", "Atom"), ("pad", "Pad"), ("ember", "Ember")
+            IconStyles.Clear();
+            foreach (var (id, name) in BuiltInStyles)
+                IconStyles.Add(new IconStyleItem(id, name, Preview(Path.Combine(AppContext.BaseDirectory, "Assets", "FloatingIcons", id + "_base.png"))));
+            if (Directory.Exists(_h.Paths.CustomIconsDir))
+                foreach (var f in Directory.EnumerateFiles(_h.Paths.CustomIconsDir, "*_base.png").OrderBy(x => x))
+                {
+                    var n = Path.GetFileName(f)[..^"_base.png".Length];
+                    IconStyles.Add(new IconStyleItem("custom:" + n, System.Text.RegularExpressions.Regex.Replace(n, "_[0-9a-f]{6}$", ""), Preview(f)));
+                }
+            FloatingStyleIndex = Math.Max(0, IndexOfStyle(keep));
         }
-        .Select(x => new IconStyleItem(x.Item1, x.Item2, new BitmapImage(new Uri(Path.Combine(AppContext.BaseDirectory, "Assets", "FloatingIcons", x.Item1 + "_base.png"))) { DecodePixelWidth = 128 })).ToList();
+        finally { _loading = was; }
+    }
+
+    private int IndexOfStyle(string? id) { for (var i = 0; i < IconStyles.Count; i++) if (IconStyles[i].Id == id) return i; return -1; }
+    public string? SelectedStyleId => FloatingStyleIndex >= 0 && FloatingStyleIndex < IconStyles.Count ? IconStyles[FloatingStyleIndex].Id : null;
+    public void SelectStyle(string id) { var i = IndexOfStyle(id); if (i >= 0) FloatingStyleIndex = i; }
+
+    public bool RemoveSelectedCustom()
+    {
+        if (SelectedStyleId is not { } id || !id.StartsWith("custom:", StringComparison.Ordinal)) return false;
+        var n = id["custom:".Length..];
+        foreach (var suffix in new[] { "_base.png", "_ring.png" })
+            try { File.Delete(Path.Combine(_h.Paths.CustomIconsDir, n + suffix)); } catch { }
+        RefreshIconStyles("g_ref");
+        SelectStyle("g_ref");
+        return true;
+    }
+
+    // ---- custom app / tray icon
+    [ObservableProperty] private string _customAppIcon = "";
+    [ObservableProperty] private ImageSource? _appIconPreview;
+    public string AppIconStatus => Services.Loc.T(string.IsNullOrEmpty(CustomAppIcon) ? "Built-in icon" : "Custom icon");
+    partial void OnCustomAppIconChanged(string value)
+    {
+        var png = string.IsNullOrEmpty(value) ? Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", "logo.png") : Path.Combine(_h.Paths.CustomIconsDir, value + ".png");
+        AppIconPreview = File.Exists(png) ? Preview(png) : null;
+        OnPropertyChanged(nameof(AppIconStatus));
+    }
 
     public void PreviewStartupSound() => Services.SoundService.PlayStartup(Sounds[Math.Clamp(StartupSoundIndex, 0, Sounds.Length - 1)]);
     [ObservableProperty] private bool _soundsEnabled = true;
@@ -90,9 +140,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string BackupPath => string.IsNullOrEmpty(BackupDirectory) ? _h.Paths.BackupsDir : BackupDirectory;
     public string SteamKeyState => Services.Loc.T(string.IsNullOrEmpty(_h.Settings.GetSteamApiKey()) ? "No API key saved" : "API key saved (encrypted with Windows DPAPI)");
 
-    private static readonly string[] Themes = ["Dark", "Light", "System"], Langs = ["en", "tr", "system"], Hotkeys = ["Alt+G", "Ctrl+Alt+G", "Ctrl+Shift+G", "F9"], Modes = ["desktop", "always"], StyleIds = ["g_ref", "g_play", "g_neon", "g_gradient", "g_orb", "g_hex", "g_shield", "g_minimal", "planet", "crystal", "star", "atom", "pad", "ember"],
-        Animations = ["classic", "breathe", "float", "flip", "orbit", "ripples", "sparkle", "jelly"],
-        Sounds = ["aurora", "crystal", "deep", "pulse", "retro", "zen", "off"], Fits = ["fit", "fill"], Backdrops = ["Mica", "MicaAlt", "Acrylic", "None"], Views = ["Carousel", "Grid", "List"];
+    private static readonly string[] Themes = ["Dark", "Light", "System"], Langs = ["en", "tr", "system"], Hotkeys = ["Alt+G", "Ctrl+Alt+G", "Ctrl+Shift+G", "F9"], Modes = ["desktop", "always"], Animations = ["classic", "breathe", "float", "flip", "orbit", "ripples", "sparkle", "jelly", "off"],
+        Sounds = ["aurora", "crystal", "deep", "pulse", "retro", "zen", "off"], Fits = ["fit", "fill"], Backdrops = ["Mica", "MicaAlt", "Acrylic", "None"], Views = ["Carousel", "Grid", "List", "Banner"];
 
     public SettingsViewModel(AppHost host, Action applied)
     {
@@ -101,6 +150,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _debounce.Interval = TimeSpan.FromMilliseconds(250);
         _debounce.IsRepeating = false;
         _debounce.Tick += (_, _) => Flush();
+        RefreshIconStyles();
         Load();
     }
 
@@ -112,7 +162,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         TaskbarJumpList = s.TaskbarJumpList; HotkeyEnabled = s.HotkeyEnabled; HotkeyIndex = Math.Max(0, Array.IndexOf(Hotkeys, s.Hotkey));
         FloatingIconEnabled = s.FloatingIconEnabled; FloatingHideWhenOpen = s.FloatingHideWhenOpen;
         FloatingModeIndex = Math.Max(0, Array.IndexOf(Modes, s.FloatingMode)); FloatingSize = s.FloatingSize; FloatingOpacity = s.FloatingOpacity;
-        FloatingStyleIndex = Math.Max(0, Array.IndexOf(StyleIds, s.FloatingStyle)); FloatingAnimationIndex = Math.Max(0, Array.IndexOf(Animations, s.FloatingAnimation)); KeepRunningInBackground = s.KeepRunningInBackground;
+        RefreshIconStyles(s.FloatingStyle); CustomAppIcon = s.CustomAppIcon ?? ""; FloatingAnimationIndex = Math.Max(0, Array.IndexOf(Animations, s.FloatingAnimation)); KeepRunningInBackground = s.KeepRunningInBackground;
         StartupSoundIndex = Math.Max(0, Array.IndexOf(Sounds, s.StartupSound)); ArtFitIndex = Math.Max(0, Array.IndexOf(Fits, s.ArtFit)); RoundnessIndex = Math.Clamp(s.WindowRoundness, 0, 2); MaterialVisibility = s.MaterialVisibility; IntroAnimation = s.IntroAnimation; SoundsEnabled = s.SoundsEnabled; _lastStartWithWindows = s.StartWithWindows;
         LanguageIndex = Math.Max(0, Array.IndexOf(Langs, s.Language)); TransparencyEnabled = s.TransparencyEnabled; OverlayOpacity = s.OverlayOpacityPercent; Transparency = s.TransparencyPercent;
         BackdropIndex = Math.Max(0, Array.IndexOf(Backdrops, s.Backdrop)); BackgroundDim = s.BackgroundDimPercent;
@@ -153,7 +203,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
-        if (_loading || e.PropertyName is nameof(Message) or nameof(BackupPath) or nameof(SteamKeyState)) return;
+        if (_loading || e.PropertyName is nameof(Message) or nameof(BackupPath) or nameof(SteamKeyState) or nameof(AppIconPreview) or nameof(AppIconStatus)) return;
         Commit();
     }
 
@@ -167,10 +217,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         s.TaskbarJumpList = TaskbarJumpList; s.HotkeyEnabled = HotkeyEnabled; s.Hotkey = Hotkeys[Math.Clamp(HotkeyIndex, 0, Hotkeys.Length - 1)];
         s.FloatingIconEnabled = FloatingIconEnabled; s.FloatingHideWhenOpen = FloatingHideWhenOpen;
         s.FloatingMode = Modes[Math.Clamp(FloatingModeIndex, 0, 1)]; s.FloatingSize = (int)FloatingSize; s.FloatingOpacity = (int)FloatingOpacity;
-        s.FloatingStyle = StyleIds[Math.Clamp(FloatingStyleIndex, 0, StyleIds.Length - 1)]; s.FloatingAnimation = Animations[Math.Clamp(FloatingAnimationIndex, 0, Animations.Length - 1)]; s.KeepRunningInBackground = KeepRunningInBackground;
+        if (SelectedStyleId is { } styleId) s.FloatingStyle = styleId; s.CustomAppIcon = CustomAppIcon; s.FloatingAnimation = Animations[Math.Clamp(FloatingAnimationIndex, 0, Animations.Length - 1)]; s.KeepRunningInBackground = KeepRunningInBackground;
         s.StartupSound = Sounds[Math.Clamp(StartupSoundIndex, 0, Sounds.Length - 1)]; s.ArtFit = Fits[Math.Clamp(ArtFitIndex, 0, 1)]; s.WindowRoundness = Math.Clamp(RoundnessIndex, 0, 2); s.MaterialVisibility = (int)MaterialVisibility; s.IntroAnimation = IntroAnimation; s.SoundsEnabled = SoundsEnabled;
         s.StartWithWindows = StartWithWindows; s.MinimizeToTray = MinimizeToTray; s.AutoDetectGames = AutoDetect;
-        s.ScanIntervalMinutes = Math.Max(1, (int)ScanInterval); s.DefaultLibraryView = Views[Math.Clamp(DefaultViewIndex, 0, 2)];
+        s.ScanIntervalMinutes = Math.Max(1, (int)ScanInterval); s.DefaultLibraryView = Views[Math.Clamp(DefaultViewIndex, 0, Views.Length - 1)];
         s.AutoMetadataRefresh = AutoMetadata; s.SteamId64 = string.IsNullOrWhiteSpace(SteamId) ? null : SteamId.Trim();
         s.BackupDirectory = string.IsNullOrWhiteSpace(BackupDirectory) ? null : BackupDirectory; s.CustomBackgroundImage = string.IsNullOrWhiteSpace(CustomBackground) ? null : CustomBackground;
         s.ScanDirectories = ScanDirectories.ToList();

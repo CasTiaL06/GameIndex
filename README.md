@@ -206,3 +206,13 @@ Other platforms / when the platform reports none: an **estimate** from `DLC`, `A
 * **tray-icon-reference.png** → `Assets/GameIndex.ico` (exe, taskbar, tray, window icon), `Assets/Brand/logo.png` (title bar + startup animation), floating style **G Play**.
 * **floating-icon-reference.png** → floating style **Neon G Pad** (default).
 UI language: dark navy/black, cyan → electric blue → violet neon edges (`NeonBorderBrush`), gradient Play button, glass panels.
+
+## Round 8
+* **Seamless background**: the reflection under a hero image now starts at full brightness and fades out, so there is no dark bar at the seam.
+* **Steam achievements** now have a third source that needs no network: the Steam client's own cache (`appcache/stats/UserGameStats*_<app>.bin`,
+  parsed by `SteamLocalStats`). Order: Web API (key) → public profile XML → profile HTML → local cache. If everything fails, the **real reason**
+  is stored per game (`ach_error`) and shown under the tile / in the details page. Community requests send age-gate cookies.
+* **Library views**: List now shows cover/icon thumbnails; new fourth view **Banner** (wide hero tiles). Default view can be Banner too.
+* **Custom icons** (Settings → Desktop & shortcuts): import your own PNG/JPG/BMP/GIF/ICO as a desktop icon style (kept in `Assets/CustomIcons`),
+  and replace the app/tray/window icon and the in-app logo. Animation **None (static)** switches the desktop icon animation off (no redraw loop).
+* Add-game dialog no longer overflows; all scrollbars have a transparent track with a translucent thumb.

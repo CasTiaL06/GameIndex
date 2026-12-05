@@ -18,20 +18,6 @@
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
-            <!-- reflection of the hero image below it: fills the lower half of tall/maximized windows in "fit" mode -->
-            <Image x:Name="BgMirror" Stretch="Uniform" VerticalAlignment="Top" HorizontalAlignment="Center" Opacity="1" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
-                <Image.RenderTransform><ScaleTransform ScaleY="-1" /></Image.RenderTransform>
-            </Image>
-            <!-- the reflection starts at full brightness (no step at the seam) and fades into the dark scene -->
-            <Rectangle x:Name="MirrorFade" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False">
-                <Rectangle.Fill>
-                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
-                        <GradientStop Color="#000B0D12" Offset="0" />
-                        <GradientStop Color="#880B0D12" Offset="0.45" />
-                        <GradientStop Color="#EE0B0D12" Offset="1" />
-                    </LinearGradientBrush>
-                </Rectangle.Fill>
-            </Rectangle>
             <Image x:Name="BgA" Stretch="UniformToFill" />
             <Image x:Name="BgB" Stretch="UniformToFill" Opacity="0" />
             <!-- No wide background available: show the cover/icon completely (Uniform = fitted, never zoomed or cropped) -->
@@ -44,7 +30,14 @@
                 <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
                         <GradientStop Color="#CC0B0D12" Offset="0" />
-                        <GradientStop Color="#00000000" Offset="0.7" />
+                        <GradientStop Color="#C20B0D12" Offset="0.1" />
+                        <GradientStop Color="#A50B0D12" Offset="0.2" />
+                        <GradientStop Color="#7D0B0D12" Offset="0.3" />
+                        <GradientStop Color="#4F0B0D12" Offset="0.4" />
+                        <GradientStop Color="#270B0D12" Offset="0.5" />
+                        <GradientStop Color="#0A0B0D12" Offset="0.6" />
+                        <GradientStop Color="#020B0D12" Offset="0.65" />
+                        <GradientStop Color="#000B0D12" Offset="0.7" />
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
@@ -52,7 +45,13 @@
                 <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0.5,1" EndPoint="0.5,0">
                         <GradientStop Color="#E60B0D12" Offset="0" />
-                        <GradientStop Color="#00000000" Offset="0.62" />
+                        <GradientStop Color="#D70B0D12" Offset="0.1" />
+                        <GradientStop Color="#B00B0D12" Offset="0.2" />
+                        <GradientStop Color="#790B0D12" Offset="0.3" />
+                        <GradientStop Color="#400B0D12" Offset="0.4" />
+                        <GradientStop Color="#150B0D12" Offset="0.5" />
+                        <GradientStop Color="#070B0D12" Offset="0.56" />
+                        <GradientStop Color="#000B0D12" Offset="0.62" />
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>

@@ -198,7 +198,7 @@ Other platforms / when the platform reports none: an **estimate** from `DLC`, `A
   refresh is limited to 6 games per pass (most recently played first). The refresh message now states what was found and why something is missing.
 * **Desktop icon**: 12 new styles (6 with a geometric "G": Neon, Gradient, Orb, Hex, Shield, Minimal; plus Planet, Crystal, Star, Atom, Pad, Ember) and
   8 animations (Classic, Breathe, Float, Flip, Orbit, Ripples, Sparkle, Jelly). Regenerate with `tools/generate_icons.py`.
-* **Fit mode**: the hero image is reflected below itself, so the lower half of a tall/maximized window is no longer black.
+* **Background**: the selected game's hero image is a single `UniformToFill` layer spanning the whole content area (no mirrored copy, no seam); the darkening overlays are eased multi-stop gradients.
 * **Startup animation**: fixed an invalid animation that left the cover on screen; there is now a 5 s watchdog.
 
 ## Brand design (from the reference images)

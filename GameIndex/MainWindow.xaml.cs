@@ -81,7 +81,6 @@ public sealed partial class MainWindow : Window
             if (File.Exists(logo)) { var bi = new BitmapImage(new Uri(logo)) { DecodePixelWidth = 256 }; IntroLogo.Source = bi; TitleLogo.Source = bi; }
         }
         catch (Exception ex) { Log.Warn("Brand logo could not be loaded: " + ex.Message); }
-        BackgroundHost.SizeChanged += (_, _) => LayoutMirror();
         ViewModel.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.DetailsVisibility)) UpdateOverlayState(); };
         _tray.ScanRequested += () => DispatcherQueue.TryEnqueue(() => _ = ViewModel.ScanNowAsync());
         _tray.ExitRequested += () => DispatcherQueue.TryEnqueue(() => { _exiting = true; Close(); });
@@ -215,7 +214,6 @@ public sealed partial class MainWindow : Window
             if (Enum.TryParse<ViewMode>(s.DefaultLibraryView, out var vmode)) { ViewModel.ViewMode = vmode; ViewBar.SelectedItem = ViewBar.Items[(int)vmode]; }
         }
         if (s.ArtFit != _lastArtFit) { _lastArtFit = s.ArtFit; _ = ViewModel.ReloadAsync(); }   // cards re-render with the new scaling
-        ApplyBackgroundStretch();
         Platform.RoundWindow(this, s.WindowRoundness);
         BackgroundHost.Opacity = s.TransparencyEnabled && s.Backdrop != "None" ? 1 - Math.Clamp(s.MaterialVisibility, 0, 80) / 100.0 : 1.0;
         ThemeService.Apply(s, this, Root);
@@ -416,7 +414,6 @@ public sealed partial class MainWindow : Window
             src = new BitmapImage(new Uri(custom)) { DecodePixelWidth = 1920 };
         if (ReferenceEquals(src, _currentBg)) return;
         _currentBg = src;
-        UpdateMirror(src);
 
         if (_bgSb is not null) { _bgSb.Stop(); if (BgB.Source is not null) BgA.Source = BgB.Source; BgB.Opacity = 0; BgA.Opacity = 1; }
         if (!animate || !_h.Settings.Current.AnimationsEnabled) { BgA.Source = src; BgA.Opacity = 1; BgB.Source = null; BgB.Opacity = 0; return; }
@@ -497,16 +494,6 @@ public sealed partial class MainWindow : Window
     }
 
     private void Intro_Tapped(object sender, TappedRoutedEventArgs e) => FinishIntro();           // click to skip
-
-    private void ApplyBackgroundStretch()
-    {
-        var fit = _h.Settings.Current.ArtFit != "fill";
-        foreach (var img in new[] { BgA, BgB })
-        {
-            img.Stretch = fit ? Stretch.Uniform : Stretch.UniformToFill;           // fit = whole image, aspect ratio kept (tinted gradient fills the rest)
-            img.VerticalAlignment = fit ? VerticalAlignment.Top : VerticalAlignment.Center;
-        }
-    }
 
     private void UpdateArt()
     {
@@ -668,27 +655,6 @@ public sealed partial class MainWindow : Window
         if (!covered) DispatcherQueue.TryEnqueue(CenterSelected);
     }
 
-    // ---------- reflection that fills the lower half of the window (fit mode) ----------
-    private double _heroAspect;                                  // height / width of the current background image
-
-    private void UpdateMirror(ImageSource? src)
-    {
-        if (_h.Settings.Current.ArtFit == "fill" || src is not BitmapImage bi) { _heroAspect = 0; BgMirror.Source = null; BgMirror.Visibility = Visibility.Collapsed; MirrorFade.Visibility = Visibility.Collapsed; return; }
-        BgMirror.Source = src;
-        void Apply() { if (bi.PixelWidth > 0) { _heroAspect = (double)bi.PixelHeight / bi.PixelWidth; LayoutMirror(); } }
-        if (bi.PixelWidth > 0) Apply();
-        else { void Opened(object s, RoutedEventArgs e) { bi.ImageOpened -= Opened; Apply(); } bi.ImageOpened += Opened; }
-    }
-
-    private void LayoutMirror()
-    {
-        var w = BackgroundHost.ActualWidth; var hostH = BackgroundHost.ActualHeight;
-        var h = w * _heroAspect;
-        if (_heroAspect <= 0 || w <= 0 || h >= hostH - 4) { BgMirror.Visibility = Visibility.Collapsed; MirrorFade.Visibility = Visibility.Collapsed; return; }   // the image already fills the window
-        BgMirror.Width = w; BgMirror.Height = h; BgMirror.Margin = new Thickness(0, h - 1, 0, 0);
-        BgMirror.Visibility = Visibility.Visible;
-        MirrorFade.Width = w; MirrorFade.Height = h; MirrorFade.Margin = new Thickness(0, h - 1, 0, 0); MirrorFade.Visibility = Visibility.Visible;
-    }
     private void ScanButton_Click(object sender, RoutedEventArgs e) => _ = ViewModel.ScanNowAsync();
     private async void AddButton_Click(object sender, RoutedEventArgs e) => await ShowEditDialogAsync(null, null);
 

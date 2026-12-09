@@ -18,8 +18,21 @@
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
-            <Image x:Name="BgA" Stretch="UniformToFill" />
-            <Image x:Name="BgB" Stretch="UniformToFill" Opacity="0" />
+            <Image x:Name="BgA" Stretch="Uniform" VerticalAlignment="Top" />
+            <Image x:Name="BgB" Stretch="Uniform" VerticalAlignment="Top" Opacity="0" />
+            <!-- the lower part of the hero fades into the dark base colour: the picture simply ends in the scene, no edge -->
+            <Rectangle x:Name="HeroFade" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed" IsHitTestVisible="False">
+                <Rectangle.Fill>
+                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                        <GradientStop Color="#000B0D12" Offset="0" />
+                        <GradientStop Color="#180B0D12" Offset="0.2" />
+                        <GradientStop Color="#580B0D12" Offset="0.4" />
+                        <GradientStop Color="#A70B0D12" Offset="0.6" />
+                        <GradientStop Color="#E70B0D12" Offset="0.8" />
+                        <GradientStop Color="#FF0B0D12" Offset="1" />
+                    </LinearGradientBrush>
+                </Rectangle.Fill>
+            </Rectangle>
             <!-- No wide background available: show the cover/icon completely (Uniform = fitted, never zoomed or cropped) -->
             <Border x:Name="BgArtHost" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,60,120,140" Padding="22" CornerRadius="40"
                     BorderThickness="1" BorderBrush="{StaticResource BorderSoftBrush}" Background="#22FFFFFF">
@@ -29,14 +42,14 @@
             <Rectangle>
                 <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                        <GradientStop Color="#CC0B0D12" Offset="0" />
-                        <GradientStop Color="#C20B0D12" Offset="0.1" />
-                        <GradientStop Color="#A50B0D12" Offset="0.2" />
-                        <GradientStop Color="#7D0B0D12" Offset="0.3" />
-                        <GradientStop Color="#4F0B0D12" Offset="0.4" />
-                        <GradientStop Color="#270B0D12" Offset="0.5" />
-                        <GradientStop Color="#0A0B0D12" Offset="0.6" />
-                        <GradientStop Color="#020B0D12" Offset="0.65" />
+                        <GradientStop Color="#660B0D12" Offset="0" />
+                        <GradientStop Color="#610B0D12" Offset="0.1" />
+                        <GradientStop Color="#520B0D12" Offset="0.2" />
+                        <GradientStop Color="#3E0B0D12" Offset="0.3" />
+                        <GradientStop Color="#280B0D12" Offset="0.4" />
+                        <GradientStop Color="#140B0D12" Offset="0.5" />
+                        <GradientStop Color="#050B0D12" Offset="0.6" />
+                        <GradientStop Color="#010B0D12" Offset="0.65" />
                         <GradientStop Color="#000B0D12" Offset="0.7" />
                     </LinearGradientBrush>
                 </Rectangle.Fill>
@@ -55,6 +68,8 @@
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
+                    <!-- separate logo layer, composed on the hero where Steam pins it -->
+            <Image x:Name="BgLogo" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" />
         </Grid>
 
         <Grid>

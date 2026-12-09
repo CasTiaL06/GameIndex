@@ -216,3 +216,9 @@ UI language: dark navy/black, cyan → electric blue → violet neon edges (`Neo
 * **Custom icons** (Settings → Desktop & shortcuts): import your own PNG/JPG/BMP/GIF/ICO as a desktop icon style (kept in `Assets/CustomIcons`),
   and replace the app/tray/window icon and the in-app logo. Animation **None (static)** switches the desktop icon animation off (no redraw loop).
 * Add-game dialog no longer overflows; all scrollbars have a transparent track with a translucent thumb.
+
+## Original game art (hero + logo)
+* The selected game's hero is shown with its **own proportions** (fitted to the window width, top-aligned, never cropped) and fades into the dark base colour at its bottom edge.
+  The separate **logo** image is composed on it where Steam pins it (`userdata/<account>/config/librarycache/<app>.json` when present, Steam's default otherwise).
+* Heroes are decoded at their original resolution. Sources: Steam (local library cache, then CDN), GOG (public product API), Epic (catalog key images, best effort),
+  Xbox (splash screen shipped in the package). Covers and icons are never used as a background.

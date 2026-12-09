@@ -6,6 +6,12 @@ using Microsoft.Win32;
 
 namespace GameIndex.Core.Integrations;
 
+/// <summary>Where a game's logo is pinned on its hero image (Steam's "logo position"). Default = Steam's own default.</summary>
+public sealed record LogoPosition(string Pinned, double WidthPct, double HeightPct)
+{
+    public static readonly LogoPosition Default = new("BottomLeft", 36.44, 100);
+}
+
 public sealed record SteamManifest(string AppId, string Name, string InstallDir, int StateFlags, long SizeOnDisk, long? LastPlayed, IReadOnlyList<string> DlcAppIds);
 
 public sealed class SteamIntegration : PlatformIntegrationBase
@@ -22,6 +28,53 @@ public sealed class SteamIntegration : PlatformIntegrationBase
     private const long SteamId64Base = 76561197960265728;
     private static readonly ConcurrentDictionary<string, string> DlcNameCache = new();
     private (DateTime At, Dictionary<long, (long Minutes, long LastPlayed)> Data)? _owned;
+
+    /// <summary>Reads a pinned-position / width / height triple from Steam's per-app library JSON (both camelCase and snake_case spellings).</summary>
+    public static LogoPosition? ParseLogoPosition(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return Find(doc.RootElement);
+        }
+        catch { return null; }
+
+        static LogoPosition? Find(JsonElement e)
+        {
+            if (e.ValueKind == JsonValueKind.Object)
+            {
+                string? pinned = null; double? w = null, h = null;
+                foreach (var prop in e.EnumerateObject())
+                {
+                    var n = prop.Name.Replace("_", "").ToLowerInvariant();
+                    if (n == "pinnedposition" && prop.Value.ValueKind == JsonValueKind.String) pinned = prop.Value.GetString();
+                    else if ((n == "nwidthpct" || n == "widthpct") && prop.Value.ValueKind == JsonValueKind.Number) w = prop.Value.GetDouble();
+                    else if ((n == "nheightpct" || n == "heightpct") && prop.Value.ValueKind == JsonValueKind.Number) h = prop.Value.GetDouble();
+                }
+                if (pinned is not null && w is not null) return new LogoPosition(pinned, w.Value, h ?? 100);
+                foreach (var prop in e.EnumerateObject()) { var r = Find(prop.Value); if (r is not null) return r; }
+            }
+            else if (e.ValueKind == JsonValueKind.Array)
+                foreach (var item in e.EnumerateArray()) { var r = Find(item); if (r is not null) return r; }
+            return null;
+        }
+    }
+
+    /// <summary>The logo position Steam itself uses for this app (userdata/&lt;account&gt;/config/librarycache/&lt;app&gt;.json); Steam's default when it is not there.</summary>
+    public static LogoPosition GetLogoPosition(string appId)
+    {
+        try
+        {
+            var steam = FindSteamPath();
+            if (steam is not null && long.TryParse(MostRecentSteamId64(steam), out var id64))
+            {
+                var file = Path.Combine(steam, "userdata", (id64 - SteamId64Base).ToString(), "config", "librarycache", appId + ".json");
+                if (File.Exists(file)) return ParseLogoPosition(File.ReadAllText(file)) ?? LogoPosition.Default;
+            }
+        }
+        catch { }
+        return LogoPosition.Default;
+    }
 
     // ---------- locating Steam ----------
     public static string? FindSteamPath()

@@ -1,4 +1,5 @@
 using GameIndex.Core;
+using GameIndex.Core.Integrations;
 using GameIndex.Core.Models;
 using GameIndex.Services;
 using GameIndex.ViewModels;
@@ -42,6 +43,9 @@ public sealed partial class MainWindow : Window
     private string _lastDefaultView = "", _lastArtFit = "";
     private readonly Dictionary<string, Windows.UI.Color> _tints = new();
     private Brush? _defaultFallback;
+    private double _heroAspect, _logoAspect;                        // height / width of the hero and of the logo image
+    private LogoPosition _logoPos = LogoPosition.Default;
+    private readonly SolidColorBrush _solidBase = new(Windows.UI.Color.FromArgb(255, 0x0B, 0x0D, 0x12));
 
     private string? _pendingCommand;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _jlTimer;
@@ -75,6 +79,7 @@ public sealed partial class MainWindow : Window
         _hotkey.Pressed += () => DispatcherQueue.TryEnqueue(ToggleMain);
         _settingsVm.ResetIconRequested += () => { _floating?.ResetPosition(); _h.Settings.Save(); };
         _defaultFallback = FallbackGradient.Fill;
+        BackgroundHost.SizeChanged += (_, _) => LayoutHero();             // the hero is re-fitted whenever the window is resized
         try
         {
             var logo = Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", "logo.png");
@@ -414,6 +419,9 @@ public sealed partial class MainWindow : Window
             src = new BitmapImage(new Uri(custom)) { DecodePixelWidth = 1920 };
         if (ReferenceEquals(src, _currentBg)) return;
         _currentBg = src;
+        var isHero = ViewModel.Selected?.BackgroundImage is not null;     // the game's own wide art (not the optional custom wallpaper)
+        SetBackgroundMode(isHero);
+        TrackHero(isHero ? src : null);
 
         if (_bgSb is not null) { _bgSb.Stop(); if (BgB.Source is not null) BgA.Source = BgB.Source; BgB.Opacity = 0; BgA.Opacity = 1; }
         if (!animate || !_h.Settings.Current.AnimationsEnabled) { BgA.Source = src; BgA.Opacity = 1; BgB.Source = null; BgB.Opacity = 0; return; }
@@ -495,14 +503,79 @@ public sealed partial class MainWindow : Window
 
     private void Intro_Tapped(object sender, TappedRoutedEventArgs e) => FinishIntro();           // click to skip
 
+    // ---------- hero + logo: one continuous picture, never cropped ----------
+    /// <summary>A game's own wide art keeps its proportions (fitted to the width, top-aligned); only the optional custom wallpaper fills the window.</summary>
+    private void SetBackgroundMode(bool hero)
+    {
+        foreach (var img in new[] { BgA, BgB })
+        {
+            img.Stretch = hero ? Stretch.Uniform : Stretch.UniformToFill;
+            img.VerticalAlignment = hero ? VerticalAlignment.Top : VerticalAlignment.Stretch;
+        }
+    }
+
+    private void TrackHero(ImageSource? hero)
+    {
+        _heroAspect = 0;
+        if (hero is BitmapImage bi)
+        {
+            void Apply() { if (bi.PixelWidth > 0) { _heroAspect = (double)bi.PixelHeight / bi.PixelWidth; LayoutHero(); } }
+            if (bi.PixelWidth > 0) Apply();
+            else { void Opened(object s, RoutedEventArgs e) { bi.ImageOpened -= Opened; Apply(); } bi.ImageOpened += Opened; }
+        }
+        LayoutHero();
+    }
+
+    private void UpdateLogo(GameViewModel? sel)
+    {
+        var logo = sel is not null && sel.BackgroundImage is not null ? sel.LogoImage : null;     // the logo belongs on its hero
+        BgLogo.Source = logo;
+        _logoPos = sel?.LogoPlacement ?? LogoPosition.Default;
+        _logoAspect = 0;
+        if (logo is BitmapImage lb)
+        {
+            if (lb.PixelWidth > 0) _logoAspect = (double)lb.PixelHeight / lb.PixelWidth;
+            else { void Opened(object s, RoutedEventArgs e) { lb.ImageOpened -= Opened; _logoAspect = (double)lb.PixelHeight / lb.PixelWidth; LayoutHero(); } lb.ImageOpened += Opened; }
+        }
+        LayoutHero();
+    }
+
+    /// <summary>
+    /// Geometry of the hero as it is actually drawn (width-fitted, top-aligned): the fade covers its lower part and ends exactly at its bottom edge in the
+    /// base colour; the logo is placed inside the hero where Steam pins it (position and size as percentages of the hero).
+    /// </summary>
+    private void LayoutHero()
+    {
+        double w = BackgroundHost.ActualWidth, hostH = BackgroundHost.ActualHeight;
+        if (_heroAspect <= 0 || w <= 0 || hostH <= 0) { HeroFade.Visibility = Visibility.Collapsed; BgLogo.Visibility = Visibility.Collapsed; return; }
+        var scale = Math.Min(1.0, hostH / (w * _heroAspect));            // only a very short window shrinks the whole picture (still never cropped)
+        double heroW = w * scale, heroH = w * _heroAspect * scale, left = (w - heroW) / 2;
+
+        HeroFade.Width = heroW; HeroFade.Height = heroH * 0.45; HeroFade.Margin = new Thickness(left, heroH * 0.55, 0, 0);
+        HeroFade.Visibility = Visibility.Visible;
+
+        if (BgLogo.Source is null || _logoAspect <= 0) { BgLogo.Visibility = Visibility.Collapsed; return; }
+        var pin = (_logoPos.Pinned ?? "BottomLeft").ToLowerInvariant();
+        double boxW = heroW * Math.Clamp(_logoPos.WidthPct, 1, 100) / 100, boxH = heroH * Math.Clamp(_logoPos.HeightPct, 1, 100) / 100;
+        double dw = boxW, dh = boxW * _logoAspect;
+        if (dh > boxH) { dh = boxH; dw = boxH / _logoAspect; }            // keep the logo's own proportions
+        var leftPinned = pin.EndsWith("left"); var upper = pin.StartsWith("upper"); var middle = pin.StartsWith("center");
+        double boxX = leftPinned ? 0 : (heroW - boxW) / 2, boxY = upper ? 0 : middle ? (heroH - boxH) / 2 : heroH - boxH;
+        double inX = leftPinned ? 0 : (boxW - dw) / 2, inY = upper ? 0 : middle ? (boxH - dh) / 2 : boxH - dh;
+        BgLogo.Width = dw; BgLogo.Height = dh; BgLogo.Margin = new Thickness(left + boxX + inX, boxY + inY, 0, 0);
+        BgLogo.Visibility = Visibility.Visible;
+    }
+
     private void UpdateArt()
     {
         var sel = ViewModel.Selected;
         var art = sel is not null && sel.BackgroundImage is null ? sel.ArtworkImage : null;
+        UpdateLogo(sel);
         if (sel is null || art is null)
         {
             BgArtHost.Visibility = Visibility.Collapsed; BgArt.Source = null;
-            if (sel is not null && _h.Settings.Current.ArtFit != "fill") _ = ApplyTintAsync(sel); else ResetTint();
+            if (sel is not null) FallbackGradient.Fill = _solidBase;      // a wide hero is shown: plain dark base, so the hero's fade ends in exactly this colour
+            else ResetTint();
             return;
         }
         BgArt.Source = art;

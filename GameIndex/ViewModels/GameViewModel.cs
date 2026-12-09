@@ -16,8 +16,8 @@ public sealed partial class GameViewModel : ObservableObject
 
     private readonly Action<GameViewModel> _select, _launch;
     private string? _coverPath, _bgPath, _iconPath;
-    private string? _artPath, _bannerPath;
-    private BitmapImage? _cover, _bg, _icon, _art, _banner;
+    private string? _artPath, _bannerPath, _logoPath;
+    private BitmapImage? _cover, _bg, _icon, _art, _banner, _logo;
 
     public Game Model { get; private set; }
 
@@ -51,7 +51,12 @@ public sealed partial class GameViewModel : ObservableObject
 
     public ImageSource? CoverImage => Load(Model.CoverPath, ref _coverPath, ref _cover, 320);
     /// <summary>Only a real wide background/hero image. Covers and icons are never stretched over the whole window.</summary>
-    public ImageSource? BackgroundImage => Load(Model.BackgroundPath, ref _bgPath, ref _bg, 1920);
+    public ImageSource? BackgroundImage => Load(Model.BackgroundPath, ref _bgPath, ref _bg, 0);      // 0 = the original resolution (heroes are 3840 px wide)
+
+    /// <summary>The separate logo layer that belongs on the hero image, and where Steam pins it.</summary>
+    public ImageSource? LogoImage => Load(Model.LogoPath, ref _logoPath, ref _logo, 1280);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, LogoPosition> Placements = new();
+    public LogoPosition LogoPlacement => Model.PlatformId == PlatformIds.Steam ? Placements.GetOrAdd(Model.ExternalId, SteamIntegration.GetLogoPosition) : LogoPosition.Default;
     /// <summary>Cover (or icon) shown fitted, un-cropped, when the game has no background image.</summary>
     public ImageSource? ArtworkImage => Load(Model.CoverPath ?? Model.IconPath, ref _artPath, ref _art, 0);
     public ImageSource? IconImage => Load(Model.IconPath, ref _iconPath, ref _icon, 128);

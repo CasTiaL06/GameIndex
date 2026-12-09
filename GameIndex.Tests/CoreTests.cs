@@ -363,3 +363,31 @@ public class SteamLocalStatsTests
         Assert.EndsWith("hash.jpg", r.Value.Items[0].IconUrl);
     }
 }
+
+
+public class OriginalArtTests
+{
+    [Fact] public void LogoPosition_ParsesCamelCaseAndSnakeCase()
+    {
+        var a = SteamIntegration.ParseLogoPosition("[[\"logo\",{\"data\":{\"logoPosition\":{\"pinnedPosition\":\"CenterLeft\",\"nWidthPct\":51.5,\"nHeightPct\":70}}}]]")!;
+        Assert.Equal(("CenterLeft", 51.5, 70.0), (a.Pinned, a.WidthPct, a.HeightPct));
+        var b = SteamIntegration.ParseLogoPosition("{\"logo_position\":{\"pinned_position\":\"BottomLeft\",\"width_pct\":36.4,\"height_pct\":100}}")!;
+        Assert.Equal("BottomLeft", b.Pinned);
+        Assert.Null(SteamIntegration.ParseLogoPosition("{\"nothing\":1}"));
+        Assert.Null(SteamIntegration.ParseLogoPosition("not json"));
+    }
+
+    [Fact] public void Gog_ImagesUseWideBackgroundAndLogo()
+    {
+        var (hero, logo) = GameIndex.Core.Services.ArtworkService.ParseGogImages("{\"images\":{\"background\":\"//images.gog-statics.com/bg.jpg\",\"logo2x\":\"//images.gog-statics.com/logo.png\",\"icon\":\"//x/i.png\"}}");
+        Assert.Equal("https://images.gog-statics.com/bg.jpg", hero);
+        Assert.Equal("https://images.gog-statics.com/logo.png", logo);
+    }
+
+    [Fact] public void Epic_KeyImagesPreferWideArtAndLogo()
+    {
+        const string json = "{\"item1\":{\"keyImages\":[{\"type\":\"DieselGameBoxTall\",\"url\":\"tall\"},{\"type\":\"DieselGameBox\",\"url\":\"wide\"},{\"type\":\"DieselGameBoxLogo\",\"url\":\"logo\"}]}}";
+        var (hero, logo) = GameIndex.Core.Services.ArtworkService.ParseEpicKeyImages(json);
+        Assert.Equal("wide", hero); Assert.Equal("logo", logo);       // the tall box art is never used as a background
+    }
+}

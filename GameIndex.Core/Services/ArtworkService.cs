@@ -22,12 +22,120 @@ public sealed class ArtworkService
                 if (!Has(g.BackgroundPath)) await SteamAsync(g, "background", "library_hero.jpg", _paths.BackgroundsDir, ct);
                 if (!Has(g.LogoPath)) await SteamAsync(g, "logo", "logo.png", _paths.IconsDir, ct);
             }
+            else if (!g.IsManual && !Has(g.BackgroundPath)) await OtherPlatformArtAsync(g, ct);
             if (!Has(g.CoverPath) && !Has(g.IconPath)) await TryIconAsync(g, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { Log.Warn($"Artwork for '{g.Title}' failed: {ex.Message}"); }
         // remember that we tried, so scans do not repeat expensive searches every 15 minutes (manual refresh ignores this)
         try { _db.SetSetting($"art_tried_{g.Id}", Format.NowUnix().ToString()); } catch { }
+    }
+
+    // ---------- original wide art + logo for the other platforms (each source is optional and silently skipped when unavailable) ----------
+    private async Task OtherPlatformArtAsync(Game g, CancellationToken ct)
+    {
+        switch (g.PlatformId)
+        {
+            case PlatformIds.Gog: await GogAsync(g, ct); break;
+            case PlatformIds.Epic: await EpicAsync(g, ct); break;
+            case PlatformIds.Xbox: XboxHero(g); break;
+        }
+    }
+
+    private async Task<bool> DownloadAsync(string url, string dest, CancellationToken ct)
+    {
+        using var resp = await _http.GetAsync(url, ct);
+        if (!resp.IsSuccessStatusCode) return false;
+        var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
+        if (bytes.Length < 2048) return false;
+        await File.WriteAllBytesAsync(dest, bytes, ct);
+        return true;
+    }
+
+    private static string Ext(string url) { var e = Path.GetExtension(new Uri(url).AbsolutePath); return string.IsNullOrEmpty(e) ? ".jpg" : e; }
+
+    /// <summary>GOG's public product API: images.background (wide art) and images.logo2x.</summary>
+    public static (string? Hero, string? Logo) ParseGogImages(string json)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("images", out var im)) return (null, null);
+        string? U(string n)
+        {
+            if (!im.TryGetProperty(n, out var v) || v.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+            var s = v.GetString();
+            return string.IsNullOrEmpty(s) ? null : (s.StartsWith("//") ? "https:" + s : s);
+        }
+        return (U("background"), U("logo2x") ?? U("logo"));
+    }
+
+    private async Task GogAsync(Game g, CancellationToken ct)
+    {
+        var json = await _http.GetStringAsync($"https://api.gog.com/products/{g.ExternalId}", ct);
+        var (hero, logo) = ParseGogImages(json);
+        if (hero is not null)
+        {
+            var dest = Path.Combine(_paths.BackgroundsDir, $"gog_{g.ExternalId}_hero{Ext(hero)}");
+            if (File.Exists(dest) || await DownloadAsync(hero, dest, ct)) _db.SetArtwork(g.Id, "background", dest, false);
+        }
+        if (logo is not null && !Has(g.LogoPath))
+        {
+            var dest = Path.Combine(_paths.IconsDir, $"gog_{g.ExternalId}_logo{Ext(logo)}");
+            if (File.Exists(dest) || await DownloadAsync(logo, dest, ct)) _db.SetArtwork(g.Id, "logo", dest, false);
+        }
+    }
+
+    /// <summary>Epic's catalog key images: a wide key art and (when present) a separate logo.</summary>
+    public static (string? Hero, string? Logo) ParseEpicKeyImages(string json)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        foreach (var item in doc.RootElement.EnumerateObject())
+        {
+            if (!item.Value.TryGetProperty("keyImages", out var arr) || arr.ValueKind != System.Text.Json.JsonValueKind.Array) continue;
+            string? Pick(params string[] types)
+            {
+                foreach (var t in types)
+                    foreach (var k in arr.EnumerateArray())
+                        if (k.TryGetProperty("type", out var ty) && ty.GetString() == t && k.TryGetProperty("url", out var u)) return u.GetString();
+                return null;
+            }
+            return (Pick("DieselGameBox", "OfferImageWide", "DieselStoreFrontWide", "featuredMedia"), Pick("DieselGameBoxLogo"));
+        }
+        return (null, null);
+    }
+
+    private async Task EpicAsync(Game g, CancellationToken ct)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(g.LaunchUri ?? "", "apps/([^%/]+)%3A([^%/]+)%3A");      // namespace and catalog item id are inside the launch URI
+        if (!m.Success) return;
+        var json = await _http.GetStringAsync($"https://catalog-public-service-prod06.ol.epicgames.com/catalog/api/shared/namespace/{m.Groups[1].Value}/bulk/items?id={m.Groups[2].Value}&country=US&locale=en-US", ct);
+        var (hero, logo) = ParseEpicKeyImages(json);
+        if (hero is not null)
+        {
+            var dest = Path.Combine(_paths.BackgroundsDir, $"epic_{m.Groups[2].Value}_hero{Ext(hero)}");
+            if (File.Exists(dest) || await DownloadAsync(hero, dest, ct)) _db.SetArtwork(g.Id, "background", dest, false);
+        }
+        if (logo is not null && !Has(g.LogoPath))
+        {
+            var dest = Path.Combine(_paths.IconsDir, $"epic_{m.Groups[2].Value}_logo{Ext(logo)}");
+            if (File.Exists(dest) || await DownloadAsync(logo, dest, ct)) _db.SetArtwork(g.Id, "logo", dest, false);
+        }
+    }
+
+    /// <summary>Xbox / Store packages ship their splash screen (wide art) inside the game folder.</summary>
+    private void XboxHero(Game g)
+    {
+        try
+        {
+            var dir = g.InstallDir;
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            var best = new[] { dir, Path.Combine(dir, "Assets") }.Where(Directory.Exists)
+                .SelectMany(d => Directory.EnumerateFiles(d, "*Splash*.png")).OrderByDescending(f => new FileInfo(f).Length).FirstOrDefault();
+            if (best is null) return;
+            var dest = Path.Combine(_paths.BackgroundsDir, $"xbox_{g.Id}_hero.png");
+            File.Copy(best, dest, true);
+            _db.SetArtwork(g.Id, "background", dest, false);
+        }
+        catch { }
     }
 
     /// <summary>

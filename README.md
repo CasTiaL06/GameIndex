@@ -222,3 +222,13 @@ UI language: dark navy/black, cyan → electric blue → violet neon edges (`Neo
   The separate **logo** image is composed on it where Steam pins it (`userdata/<account>/config/librarycache/<app>.json` when present, Steam's default otherwise).
 * Heroes are decoded at their original resolution. Sources: Steam (local library cache, then CDN), GOG (public product API), Epic (catalog key images, best effort),
   Xbox (splash screen shipped in the package). Covers and icons are never used as a background.
+
+## Round 9: background, logo, startup
+* **Background**: the hero keeps its proportions (width-fitted, top-aligned). Its lower 14 % dissolves column by column into the art's own bottom-edge colours
+  (`Platform.EdgeStripAsync` -> a 32-colour strip -> tiny bitmap `HeroBlend`), and those colours continue behind the whole lower part (`HeroExtend`, placed under the hero
+  so no hairline can appear), softly shaded (`ExtShade`). No mirroring, repeating or stretching of the picture itself. Late results of a previously selected game are dropped (`_bgToken`).
+* **Logo**: its own layer (full opacity). Size and position come from the real layout (right of the navigation, below the carousel, above the title); Steam's pinned position
+  (`librarycache/<app>.json`, default bottom-left) chooses left/centre and top/middle/bottom inside that area, its width is only an upper bound. Hidden outside the carousel view.
+* **League of Legends**: champion splash from Riot's Data Dragon CDN + logo from Wikimedia Commons (both keyless, cached). Games without any art keep the tile, never enlarged beyond native size.
+* **Startup**: `Logs\startup.log` records a timeline since process start (last 5 launches). The Settings and Details pages are built on first open, the daily backup, platform scan,
+  playtime/artwork refresh start ~1.5 s after the first frame, directory-size walks run at low I/O priority, the CI publish step uses ReadyToRun (`-p:PublishReadyToRun=true`; remove that flag if it ever fails to build).

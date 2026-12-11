@@ -391,3 +391,14 @@ public class OriginalArtTests
         Assert.Equal("wide", hero); Assert.Equal("logo", logo);       // the tall box art is never used as a background
     }
 }
+
+
+public class RiotArtTests
+{
+    [Fact] public void PickChampion_IsStablePerInstallAndAlwaysValid()
+    {
+        var ids = new[] { "Zed", "Ahri", "Annie", "Ekko" };
+        Assert.Equal(GameIndex.Core.Services.ArtworkService.PickChampion(ids, 7), GameIndex.Core.Services.ArtworkService.PickChampion(ids.Reverse().ToArray(), 7));   // order of the CDN list never changes the pick
+        for (long id = 0; id < 50; id++) Assert.Contains(GameIndex.Core.Services.ArtworkService.PickChampion(ids, id), ids);
+    }
+}

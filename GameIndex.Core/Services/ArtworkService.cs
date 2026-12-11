@@ -38,6 +38,7 @@ public sealed class ArtworkService
         {
             case PlatformIds.Gog: await GogAsync(g, ct); break;
             case PlatformIds.Epic: await EpicAsync(g, ct); break;
+            case PlatformIds.Riot: await RiotAsync(g, ct); break;
             case PlatformIds.Xbox: XboxHero(g); break;
         }
     }
@@ -118,6 +119,41 @@ public sealed class ArtworkService
         {
             var dest = Path.Combine(_paths.IconsDir, $"epic_{m.Groups[2].Value}_logo{Ext(logo)}");
             if (File.Exists(dest) || await DownloadAsync(logo, dest, ct)) _db.SetArtwork(g.Id, "logo", dest, false);
+        }
+    }
+
+    // ---------- Riot: no key, no account. League of Legends only (Riot publishes no art for its other products through an open endpoint) ----------
+    /// <summary>Stable choice of a champion for one install (same game id -> same splash forever; the file is cached).</summary>
+    public static string PickChampion(IReadOnlyList<string> championIds, long gameId)
+    {
+        var sorted = championIds.OrderBy(x => x, StringComparer.Ordinal).ToList();
+        return sorted[(int)((uint)(gameId * 2654435761L) % (uint)sorted.Count)];
+    }
+
+    /// <summary>
+    /// Official Riot art: a champion splash from Riot's Data Dragon CDN (wide, 1215x717) and the League of Legends logo from Wikimedia Commons.
+    /// Riot has no open "game key art" endpoint, so the splash stands in for it; the logo is a separate transparent layer like on Steam.
+    /// </summary>
+    private async Task RiotAsync(Game g, CancellationToken ct)
+    {
+        if (!g.ExternalId.StartsWith("league_of_legends", StringComparison.OrdinalIgnoreCase)) return;
+        if (!Has(g.BackgroundPath))
+        {
+            using var versions = System.Text.Json.JsonDocument.Parse(await _http.GetStringAsync("https://ddragon.leagueoflegends.com/api/versions.json", ct));
+            var version = versions.RootElement[0].GetString();
+            using var champs = System.Text.Json.JsonDocument.Parse(await _http.GetStringAsync($"https://ddragon.leagueoflegends.com/cdn/{version}/data/en_US/champion.json", ct));
+            var ids = champs.RootElement.GetProperty("data").EnumerateObject().Select(p => p.Name).ToList();
+            if (ids.Count > 0)
+            {
+                var pick = PickChampion(ids, g.Id);
+                var dest = Path.Combine(_paths.BackgroundsDir, $"lol_splash_{pick}.jpg");
+                if (File.Exists(dest) || await DownloadAsync($"https://ddragon.leagueoflegends.com/cdn/img/champion/splash/{pick}_0.jpg", dest, ct)) _db.SetArtwork(g.Id, "background", dest, false);
+            }
+        }
+        if (!Has(g.LogoPath))
+        {
+            var dest = Path.Combine(_paths.IconsDir, "lol_logo.png");
+            if (File.Exists(dest) || await DownloadAsync("https://commons.wikimedia.org/wiki/Special:FilePath/League_of_Legends_2019_vector.svg?width=1200", dest, ct)) _db.SetArtwork(g.Id, "logo", dest, false);
         }
     }
 

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices.WindowsRuntime;
 using GameIndex.Core;
 using GameIndex.Core.Integrations;
 using GameIndex.Core.Models;
@@ -25,7 +26,10 @@ public sealed partial class MainWindow : Window
     public MainViewModel ViewModel { get; }
 
     private readonly AppHost _h;
-    private readonly SettingsViewModel _settingsVm;
+    // The Settings page (large XAML + 14 icon previews + database reads) is only built when it is first opened.
+    private SettingsViewModel? _settingsVmBacking;
+    private SettingsViewModel SettingsVm => _settingsVmBacking ??= CreateSettingsVm();
+    private bool _detailsReady;
     private readonly TrayIcon _tray;
     private readonly GamepadNavigator _pad;
     private bool _exiting, _syncing, _sidebarExpanded;
@@ -57,9 +61,8 @@ public sealed partial class MainWindow : Window
         ViewModel = new MainViewModel(host, Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());   // must exist before InitializeComponent (x:Bind)
         InitializeComponent();
 
-        _settingsVm = new SettingsViewModel(host, ApplyAppearance);
-        SettingsHost.Initialize(_settingsVm, this, ViewModel, () => HideSettings());
-        DetailsHost.Initialize(ViewModel);
+        StartupTrace.Mark("MainWindow XAML loaded");
+        try { GameViewModel.HeroDecodeWidth = Math.Clamp(Microsoft.UI.Windowing.DisplayArea.Primary.OuterBounds.Width, 1920, 3840); } catch { }
 
         ExtendsContentIntoTitleBar = true;
         Platform.RoundWindow(this, host.Settings.Current.WindowRoundness);
@@ -74,19 +77,21 @@ public sealed partial class MainWindow : Window
         _tray = new TrayIcon(Platform.Hwnd(this));
         _tray.OpenRequested += ShowFromTray;
         _tray.ToggleRequested += () => DispatcherQueue.TryEnqueue(ToggleMain);
-        _tray.ToggleIconRequested += () => DispatcherQueue.TryEnqueue(() => { _h.Settings.Current.FloatingIconEnabled = !_h.Settings.Current.FloatingIconEnabled; _h.Settings.Save(); _settingsVm.Load(); ApplyShell(); });
+        _tray.ToggleIconRequested += () => DispatcherQueue.TryEnqueue(() => { _h.Settings.Current.FloatingIconEnabled = !_h.Settings.Current.FloatingIconEnabled; _h.Settings.Save(); _settingsVmBacking?.Load(); ApplyShell(); });
         _hotkey = new GlobalHotkey(Platform.Hwnd(this));
         _hotkey.Pressed += () => DispatcherQueue.TryEnqueue(ToggleMain);
-        _settingsVm.ResetIconRequested += () => { _floating?.ResetPosition(); _h.Settings.Save(); };
         _defaultFallback = FallbackGradient.Fill;
-        BackgroundHost.SizeChanged += (_, _) => LayoutHero();             // the hero is re-fitted whenever the window is resized
+        BackgroundHost.SizeChanged += (_, _) => { LayoutHero(); DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, LayoutHero); };   // re-fit on resize (and once more after the layout pass)
+        Sidebar.SizeChanged += (_, _) => LayoutHero();
+        InfoPanel.SizeChanged += (_, _) => LayoutHero();
+        CarouselScroller.SizeChanged += (_, _) => LayoutHero();
         try
         {
             var logo = Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", "logo.png");
             if (File.Exists(logo)) { var bi = new BitmapImage(new Uri(logo)) { DecodePixelWidth = 256 }; IntroLogo.Source = bi; TitleLogo.Source = bi; }
         }
         catch (Exception ex) { Log.Warn("Brand logo could not be loaded: " + ex.Message); }
-        ViewModel.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.DetailsVisibility)) UpdateOverlayState(); };
+        ViewModel.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.DetailsVisibility)) { EnsureDetails(); UpdateOverlayState(); } else if (e.PropertyName is nameof(MainViewModel.ViewMode) or nameof(MainViewModel.InfoVisibility)) LayoutHero(); };
         _tray.ScanRequested += () => DispatcherQueue.TryEnqueue(() => _ = ViewModel.ScanNowAsync());
         _tray.ExitRequested += () => DispatcherQueue.TryEnqueue(() => { _exiting = true; Close(); });
 
@@ -115,19 +120,22 @@ public sealed partial class MainWindow : Window
 
         Root.Loaded += async (_, _) =>
         {
+            StartupTrace.Mark("Root.Loaded (first frame is being shown)");
             ApplyAppearance();
+            StartupTrace.Mark("appearance applied");
             if (_startHidden) { AppWindow.Hide(); AppWindow.MoveAndResize(DefaultRect()); _startHidden = false; }
             else { PlayIntro(); SoundService.PlayStartup(_h.Settings.Current.StartupSound, _h.Settings.Current.SoundsEnabled); }
             ApplyShell();
             if (_h.Paths.Warning is not null) ViewModel.StatusText = _h.Paths.Warning;
             ViewBar.SelectedItem = ViewBar.Items[(int)ViewModel.ViewMode];
             await ViewModel.ReloadAsync();
+            StartupTrace.Mark("library from the local database is on screen");
             if (_pendingCommand is not null) { var c = _pendingCommand; _pendingCommand = null; RunCommand(c); }
             _h.Artwork.ExeIconProvider = Platform.ExtractExeIconAsync;
-            _h.Tracker.Start();
-            _h.Discovery.StartBackground();
-            _ = _h.Info.RefreshStaleAsync(forceStats: true);          // pull the real Steam playtime as soon as GameIndex opens
+            _h.Tracker.Start();                                      // cheap, and session tracking must not miss a launch
             CarouselScroller.Focus(FocusState.Programmatic);
+            StartupTrace.Flush();
+            _ = StartBackgroundWorkAsync();
         };
 
         // Started hidden (e.g. with Windows): the window must still be activated once so XAML loads; park it off-screen until Loaded hides it.
@@ -204,7 +212,7 @@ public sealed partial class MainWindow : Window
         Loc.Apply(Root);
         if (MoreButton.Flyout is MenuFlyout mf) foreach (var it in mf.Items) if (it is MenuFlyoutItem m) Loc.FixText(m);
         _ = ViewModel.ReloadAsync();           // rebuilds nav labels, status texts, dates and empty-state message
-        _settingsVm.RefreshIntegrations();
+        _settingsVmBacking?.RefreshIntegrations();
         UpdateSidebar();
     }
 
@@ -281,7 +289,7 @@ public sealed partial class MainWindow : Window
                     _floating = new FloatingIcon(s, (x, y) => { s.FloatingX = x; s.FloatingY = y; _h.Settings.Save(); });
                     _floating.Clicked += () => DispatcherQueue.TryEnqueue(() => { if (AppWindow.IsVisible && Platform.IsForeground(this)) HideMain(true); else ShowMain(true); });
                     _floating.ScanRequested += () => DispatcherQueue.TryEnqueue(() => _ = ViewModel.ScanNowAsync());
-                    _floating.HideIconRequested += () => DispatcherQueue.TryEnqueue(() => { s.FloatingIconEnabled = false; _h.Settings.Save(); _settingsVm.Load(); ApplyShell(); });
+                    _floating.HideIconRequested += () => DispatcherQueue.TryEnqueue(() => { s.FloatingIconEnabled = false; _h.Settings.Save(); _settingsVmBacking?.Load(); ApplyShell(); });
                     _floating.ExitRequested += () => DispatcherQueue.TryEnqueue(() => { _exiting = true; Close(); });
                 }
                 catch (Exception ex)
@@ -421,7 +429,7 @@ public sealed partial class MainWindow : Window
         _currentBg = src;
         var isHero = ViewModel.Selected?.BackgroundImage is not null;     // the game's own wide art (not the optional custom wallpaper)
         SetBackgroundMode(isHero);
-        TrackHero(isHero ? src : null);
+        TrackHero(isHero ? src : null, isHero ? ViewModel.Selected?.Model.BackgroundPath : null);
 
         if (_bgSb is not null) { _bgSb.Stop(); if (BgB.Source is not null) BgA.Source = BgB.Source; BgB.Opacity = 0; BgA.Opacity = 1; }
         if (!animate || !_h.Settings.Current.AnimationsEnabled) { BgA.Source = src; BgA.Opacity = 1; BgB.Source = null; BgB.Opacity = 0; return; }
@@ -484,13 +492,50 @@ public sealed partial class MainWindow : Window
         Add(main, IntroTitleXf, "TranslateY", 14, 0, 0.55, 0.7, outCubic);
         Add(main, IntroTitleXf, "ScaleX", 1.15, 1, 0.55, 1.2, outCubic); Add(main, IntroTitleXf, "ScaleY", 1.15, 1, 0.55, 1.2, outCubic);
         Add(main, IntroSub, "Opacity", 0, 0.85, 1.1, 0.6, outCubic);
-        Add(main, IntroBar, "Width", 0, 260, 0.3, 1.9, new CubicEase { EasingMode = EasingMode.EaseInOut }, dependent: true);
-        Add(main, IntroOverlay, "Opacity", 1, 0, 2.45, 0.55, new CubicEase { EasingMode = EasingMode.EaseIn });      // fade out, revealing the app
+        Add(main, IntroBar, "Width", 0, 260, 0.3, 1.35, new CubicEase { EasingMode = EasingMode.EaseInOut }, dependent: true);
+        Add(main, IntroOverlay, "Opacity", 1, 0, 1.75, 0.5, new CubicEase { EasingMode = EasingMode.EaseIn });      // fade out, revealing the app
         Add(spin, IntroRing1Xf, "Angle", 0, 360, 0, 7, null, false, true);
         Add(spin, IntroRing2Xf, "Angle", 360, 0, 0, 11, null, false, true);
         main.Completed += (_, _) => FinishIntro();
         _introSb = main; _introSpin = spin;
         spin.Begin(); main.Begin();
+    }
+
+    /// <summary>
+    /// Everything that is not needed to show the library: scanning platforms, refreshing playtime/artwork over the network, the daily backup.
+    /// It starts after the first frame, lets the UI settle for a moment, and runs with low disk priority so it never competes with the window.
+    /// </summary>
+    private async Task StartBackgroundWorkAsync()
+    {
+        try
+        {
+            await Task.Delay(1500);
+            await Task.Run(() => { StartupTrace.Measure("daily backup check", () => _h.Db.AutoBackup(_h.Settings.Current.BackupDirectory)); });
+            _h.Discovery.StartBackground();
+            _ = _h.Info.RefreshStaleAsync(forceStats: true).ContinueWith(_ => StartupTrace.Mark("background refresh pass finished (playtime, sizes, artwork)"), TaskScheduler.Default)
+                .ContinueWith(_ => StartupTrace.Flush(), TaskScheduler.Default);
+            StartupTrace.Mark("background work started");
+        }
+        catch (Exception ex) { Log.Warn("Background start failed: " + ex.Message); }
+    }
+
+    private SettingsViewModel CreateSettingsVm()
+    {
+        var vm = StartupTrace.Measure("Settings view model + page built (first open)", () =>
+        {
+            var created = new SettingsViewModel(_h, ApplyAppearance);
+            created.ResetIconRequested += () => { _floating?.ResetPosition(); _h.Settings.Save(); };
+            SettingsHost.Initialize(created, this, ViewModel, () => HideSettings());
+            return created;
+        });
+        return vm;
+    }
+
+    private void EnsureDetails()
+    {
+        if (_detailsReady || ViewModel.DetailsVisibility != Visibility.Visible) return;
+        _detailsReady = true;
+        StartupTrace.Measure("Details page built (first open)", () => DetailsHost.Initialize(ViewModel));
     }
 
     private void FinishIntro()
@@ -504,6 +549,8 @@ public sealed partial class MainWindow : Window
     private void Intro_Tapped(object sender, TappedRoutedEventArgs e) => FinishIntro();           // click to skip
 
     // ---------- hero + logo: one continuous picture, never cropped ----------
+    private int _bgToken;                                   // bumped whenever the background changes: late results (decoded images, edge colours) of an earlier game are dropped
+
     /// <summary>A game's own wide art keeps its proportions (fitted to the width, top-aligned); only the optional custom wallpaper fills the window.</summary>
     private void SetBackgroundMode(bool hero)
     {
@@ -514,16 +561,48 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void TrackHero(ImageSource? hero)
+    private async void TrackHero(ImageSource? hero, string? path)
     {
+        var token = ++_bgToken;
         _heroAspect = 0;
+        HeroExtend.Fill = null; HeroBlend.Source = null;
         if (hero is BitmapImage bi)
         {
-            void Apply() { if (bi.PixelWidth > 0) { _heroAspect = (double)bi.PixelHeight / bi.PixelWidth; LayoutHero(); } }
+            void Apply() { if (token == _bgToken && bi.PixelWidth > 0) { _heroAspect = (double)bi.PixelHeight / bi.PixelWidth; LayoutHero(); } }
             if (bi.PixelWidth > 0) Apply();
             else { void Opened(object s, RoutedEventArgs e) { bi.ImageOpened -= Opened; Apply(); } bi.ImageOpened += Opened; }
+            if (path is not null)
+            {
+                var strip = await Platform.EdgeStripAsync(path);
+                if (token == _bgToken && strip is not null)          // still the same game? (fast switching)
+                {
+                    var brush = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0.5), EndPoint = new Windows.Foundation.Point(1, 0.5) };
+                    for (var i = 0; i < strip.Length; i++) brush.GradientStops.Add(new GradientStop { Color = strip[i], Offset = i / (double)(strip.Length - 1) });
+                    HeroExtend.Fill = brush;
+                    HeroBlend.Source = BuildBlend(strip);
+                }
+            }
         }
         LayoutHero();
+    }
+
+    /// <summary>One tiny bitmap (a column per colour, 16 rows): the colour is the picture's edge colour, the alpha ramps from 0 to 1 (smoothstep) downwards.</summary>
+    private static WriteableBitmap BuildBlend(Windows.UI.Color[] strip)
+    {
+        const int rows = 16;
+        var wb = new WriteableBitmap(strip.Length, rows);
+        var buf = new byte[strip.Length * rows * 4];
+        for (var y = 0; y < rows; y++)
+        {
+            var t = (y + 0.5) / rows; var a = t * t * (3 - 2 * t);
+            for (var x = 0; x < strip.Length; x++)
+            {
+                var i = (y * strip.Length + x) * 4;
+                buf[i] = (byte)(strip[x].B * a); buf[i + 1] = (byte)(strip[x].G * a); buf[i + 2] = (byte)(strip[x].R * a); buf[i + 3] = (byte)(255 * a);   // premultiplied BGRA
+            }
+        }
+        using (var stream = wb.PixelBuffer.AsStream()) stream.Write(buf, 0, buf.Length);
+        return wb;
     }
 
     private void UpdateLogo(GameViewModel? sel)
@@ -535,35 +614,73 @@ public sealed partial class MainWindow : Window
         if (logo is BitmapImage lb)
         {
             if (lb.PixelWidth > 0) _logoAspect = (double)lb.PixelHeight / lb.PixelWidth;
-            else { void Opened(object s, RoutedEventArgs e) { lb.ImageOpened -= Opened; _logoAspect = (double)lb.PixelHeight / lb.PixelWidth; LayoutHero(); } lb.ImageOpened += Opened; }
+            else
+            {
+                void Opened(object s, RoutedEventArgs e)
+                {
+                    lb.ImageOpened -= Opened;
+                    if (!ReferenceEquals(BgLogo.Source, lb)) return;      // another game was selected meanwhile
+                    _logoAspect = (double)lb.PixelHeight / lb.PixelWidth; LayoutHero();
+                }
+                lb.ImageOpened += Opened;
+            }
         }
         LayoutHero();
     }
 
     /// <summary>
-    /// Geometry of the hero as it is actually drawn (width-fitted, top-aligned): the fade covers its lower part and ends exactly at its bottom edge in the
-    /// base colour; the logo is placed inside the hero where Steam pins it (position and size as percentages of the hero).
+    /// Geometry of the hero as drawn (width-fitted, top-aligned) and of everything that continues it:
+    /// the colour extension starts a little UNDER the hero's bottom edge (so no hairline can appear) and runs to the bottom of the window;
+    /// the soft shade starts inside the hero and deepens downwards. The logo goes into the safe area between navigation, carousel and title.
     /// </summary>
     private void LayoutHero()
     {
         double w = BackgroundHost.ActualWidth, hostH = BackgroundHost.ActualHeight;
-        if (_heroAspect <= 0 || w <= 0 || hostH <= 0) { HeroFade.Visibility = Visibility.Collapsed; BgLogo.Visibility = Visibility.Collapsed; return; }
+        if (_heroAspect <= 0 || w <= 0 || hostH <= 0)
+        {
+            HeroExtend.Visibility = HeroBlend.Visibility = ExtShade.Visibility = Visibility.Collapsed; BgLogo.Visibility = Visibility.Collapsed; return;
+        }
         var scale = Math.Min(1.0, hostH / (w * _heroAspect));            // only a very short window shrinks the whole picture (still never cropped)
         double heroW = w * scale, heroH = w * _heroAspect * scale, left = (w - heroW) / 2;
 
-        HeroFade.Width = heroW; HeroFade.Height = heroH * 0.45; HeroFade.Margin = new Thickness(left, heroH * 0.55, 0, 0);
-        HeroFade.Visibility = Visibility.Visible;
+        var extTop = heroH * 0.9;
+        HeroExtend.Margin = new Thickness(left, extTop, 0, 0); HeroExtend.Width = heroW; HeroExtend.Height = Math.Max(0, hostH - extTop);
+        HeroExtend.Visibility = HeroExtend.Fill is null ? Visibility.Collapsed : Visibility.Visible;
+        HeroBlend.Margin = new Thickness(left, heroH * 0.86, 0, 0); HeroBlend.Width = heroW; HeroBlend.Height = heroH * 0.14 + 3;   // +3 px: layout rounding can make the picture 1 px taller than computed; that row must be covered too
+        HeroBlend.Visibility = HeroBlend.Source is null ? Visibility.Collapsed : Visibility.Visible;
+        var shadeTop = heroH * 0.62;
+        ExtShade.Margin = new Thickness(left, shadeTop, 0, 0); ExtShade.Width = heroW; ExtShade.Height = Math.Max(0, hostH - shadeTop);
+        ExtShade.Visibility = Visibility.Visible;
+        LayoutLogo(w, hostH, heroW);
+    }
 
-        if (BgLogo.Source is null || _logoAspect <= 0) { BgLogo.Visibility = Visibility.Collapsed; return; }
-        var pin = (_logoPos.Pinned ?? "BottomLeft").ToLowerInvariant();
-        double boxW = heroW * Math.Clamp(_logoPos.WidthPct, 1, 100) / 100, boxH = heroH * Math.Clamp(_logoPos.HeightPct, 1, 100) / 100;
-        double dw = boxW, dh = boxW * _logoAspect;
-        if (dh > boxH) { dh = boxH; dw = boxH / _logoAspect; }            // keep the logo's own proportions
-        var leftPinned = pin.EndsWith("left"); var upper = pin.StartsWith("upper"); var middle = pin.StartsWith("center");
-        double boxX = leftPinned ? 0 : (heroW - boxW) / 2, boxY = upper ? 0 : middle ? (heroH - boxH) / 2 : heroH - boxH;
-        double inX = leftPinned ? 0 : (boxW - dw) / 2, inY = upper ? 0 : middle ? (boxH - dh) / 2 : boxH - dh;
-        BgLogo.Width = dw; BgLogo.Height = dh; BgLogo.Margin = new Thickness(left + boxX + inX, boxY + inY, 0, 0);
-        BgLogo.Visibility = Visibility.Visible;
+    /// <summary>
+    /// The logo is sized and placed from the real layout: right of the navigation, below the carousel (including the lifted selected card), above the title.
+    /// Steam's pinned position decides left/centre and top/middle/bottom inside that area; its width becomes an upper bound, never a fixed size.
+    /// </summary>
+    private void LayoutLogo(double w, double hostH, double heroW)
+    {
+        if (BgLogo.Source is null || _logoAspect <= 0 || ViewModel.ViewMode != ViewMode.Carousel || InfoPanel.Visibility != Visibility.Visible) { BgLogo.Visibility = Visibility.Collapsed; return; }
+        try
+        {
+            var info = InfoPanel.TransformToVisual(BackgroundHost).TransformPoint(new Windows.Foundation.Point(0, 0));
+            var scroller = CarouselScroller.TransformToVisual(BackgroundHost).TransformPoint(new Windows.Foundation.Point(0, CarouselScroller.ActualHeight));
+            var sidebarRight = Sidebar.TransformToVisual(BackgroundHost).TransformPoint(new Windows.Foundation.Point(Sidebar.ActualWidth, 0)).X;
+            double areaL = Math.Max(info.X, sidebarRight + 16), areaR = w - 40, areaT = scroller.Y + 12, areaB = info.Y - 16;
+            double areaW = areaR - areaL, areaH = areaB - areaT;
+            if (areaW < 160 || areaH < 70) { BgLogo.Visibility = Visibility.Collapsed; return; }
+
+            double maxW = Math.Min(areaW * 0.5, 560), maxH = Math.Min(areaH, Math.Min(hostH * 0.26, 260));
+            double dw = Math.Min(maxW, heroW * Math.Clamp(_logoPos.WidthPct, 10, 100) / 100), dh = dw * _logoAspect;
+            if (dh > maxH) { dh = maxH; dw = dh / _logoAspect; }          // the logo keeps its own proportions
+
+            var pin = (_logoPos.Pinned ?? "BottomLeft").ToLowerInvariant();
+            var x = areaL + (pin.EndsWith("left") ? 0 : (areaW - dw) / 2);
+            var y = pin.StartsWith("upper") ? areaT : pin.StartsWith("center") ? areaT + (areaH - dh) / 2 : areaB - dh;
+            BgLogo.Width = dw; BgLogo.Height = dh; BgLogo.Margin = new Thickness(x, y, 0, 0);
+            BgLogo.Visibility = Visibility.Visible;
+        }
+        catch { BgLogo.Visibility = Visibility.Collapsed; }              // layout not ready yet: the next SizeChanged places it
     }
 
     private void UpdateArt()
@@ -594,7 +711,7 @@ public sealed partial class MainWindow : Window
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
         double w = bi.PixelWidth / scale, h = bi.PixelHeight / scale;
         var longest = Math.Max(w, h);
-        var target = Math.Clamp(longest * 4, 240, 340);            // icons are enlarged to fill the tile (aspect ratio kept); big covers are reduced
+        var target = Math.Clamp(longest, 96, 256);                  // never enlarged beyond its native size (a 256 px icon stays sharp); big covers are reduced
         var k = target / longest;
         BgArt.Width = Math.Max(48, w * k); BgArt.Height = Math.Max(48, h * k);
     }
@@ -682,7 +799,7 @@ public sealed partial class MainWindow : Window
         CategoryCombo.SelectedItem = ViewModel.CategoryFilter;
         NavList.SelectedItem = ViewModel.NavItems.FirstOrDefault(n => n.Key == ViewModel.Section);
         _syncing = false;
-        _settingsVm.RefreshIntegrations();
+        _settingsVmBacking?.RefreshIntegrations();
     }
 
     // ---------- toolbar / nav ----------
@@ -711,7 +828,8 @@ public sealed partial class MainWindow : Window
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
     {
         ViewModel.CloseDetails(); CloseQuick();
-        SettingsHost.Visibility = Visibility.Visible; _settingsVm.Load();
+        var vm = SettingsVm;                                  // built on first use
+        SettingsHost.Visibility = Visibility.Visible; vm.Load();
         UpdateOverlayState();
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Loc.Apply(SettingsHost));
     }

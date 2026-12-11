@@ -93,7 +93,7 @@ public sealed class GameInfoService
                 if (g.SizeBytes is null || (auto && DateTime.UtcNow - g.SizeUpdatedUtc > TimeSpan.FromDays(7))) kinds |= RefreshKind.Size;
                 // artwork is retried at most once a week per game (manual "Refresh Information" always retries)
                 var artTried = long.TryParse(_db.GetSetting($"art_tried_{g.Id}"), out var at) && Format.NowUnix() - at < 7 * 86400;
-                if (!artTried && ((g.CoverPath is null && g.IconPath is null) || (g.BackgroundPath is null && g.PlatformId is PlatformIds.Steam or PlatformIds.Gog or PlatformIds.Epic or PlatformIds.Xbox) || (g.LogoPath is null && g.PlatformId == PlatformIds.Steam))) kinds |= RefreshKind.Artwork;
+                if (!artTried && ((g.CoverPath is null && g.IconPath is null) || (g.BackgroundPath is null && g.PlatformId is PlatformIds.Steam or PlatformIds.Gog or PlatformIds.Epic or PlatformIds.Xbox or PlatformIds.Riot) || (g.LogoPath is null && g.PlatformId == PlatformIds.Steam))) kinds |= RefreshKind.Artwork;
                 if (auto && !g.IsManual)
                 {
                     if (g.StatsUpdatedUtc is null || (forceStats && g.PlatformId == PlatformIds.Steam) || DateTime.UtcNow - g.StatsUpdatedUtc > TimeSpan.FromMinutes(15)) kinds |= RefreshKind.Stats;   // playtime: on every start, then every 15 min

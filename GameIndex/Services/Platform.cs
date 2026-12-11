@@ -62,6 +62,41 @@ public static class Platform
     /// <summary>Saturation-weighted average colour of an image (16x16 sample) – used to tint the background around icon/cover art.</summary>
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Windows.UI.Color> TintCache = new();
 
+    private static readonly Dictionary<string, Windows.UI.Color[]> EdgeCache = new();
+
+    /// <summary>
+    /// Colours of the picture's bottom edge across its width (one colour per column). The window continues these downwards as soft background, so the art
+    /// does not simply end. Decoded once per image (small, off the UI thread) and cached.
+    /// </summary>
+    public static async Task<Windows.UI.Color[]?> EdgeStripAsync(string path, int columns = 32)
+    {
+        if (EdgeCache.TryGetValue(path, out var cached)) return cached;
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(path);
+            using var stream = await file.OpenReadAsync();
+            var dec = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+            var rows = Math.Max(1u, dec.PixelHeight / 4);                      // every output row averages ~4 source rows; only the last one is used
+            var tr = new Windows.Graphics.Imaging.BitmapTransform { ScaledWidth = (uint)columns, ScaledHeight = rows, InterpolationMode = Windows.Graphics.Imaging.BitmapInterpolationMode.Fant };
+            var px = await dec.GetPixelDataAsync(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Straight, tr,
+                Windows.Graphics.Imaging.ExifOrientationMode.IgnoreExifOrientation, Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage);
+            var d = px.DetachPixelData();
+            var last = (int)(rows - 1) * columns * 4;
+            var raw = new double[columns, 3];
+            for (var i = 0; i < columns; i++) { raw[i, 0] = d[last + i * 4 + 2]; raw[i, 1] = d[last + i * 4 + 1]; raw[i, 2] = d[last + i * 4]; }
+            var result = new Windows.UI.Color[columns];
+            for (var i = 0; i < columns; i++)                                   // 5-tap smoothing: the continuation is made of soft colour fields, not streaks
+            {
+                double r = 0, g = 0, b = 0, n = 0;
+                for (var k = Math.Max(0, i - 2); k <= Math.Min(columns - 1, i + 2); k++) { r += raw[k, 0]; g += raw[k, 1]; b += raw[k, 2]; n++; }
+                result[i] = Windows.UI.Color.FromArgb(255, (byte)(r / n), (byte)(g / n), (byte)(b / n));
+            }
+            EdgeCache[path] = result;
+            return result;
+        }
+        catch { return null; }
+    }
+
     public static async Task<Windows.UI.Color?> AverageColorAsync(string path)
     {
         if (TintCache.TryGetValue(path, out var cached)) return cached;

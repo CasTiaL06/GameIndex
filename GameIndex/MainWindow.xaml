@@ -18,18 +18,22 @@
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
+            <!-- colour extension: the art's own bottom-edge colours continue downwards under the hero (never a copy, mirror or repeat of the picture) -->
+            <Rectangle x:Name="HeroExtend" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed" IsHitTestVisible="False" />
             <Image x:Name="BgA" Stretch="Uniform" VerticalAlignment="Top" />
             <Image x:Name="BgB" Stretch="Uniform" VerticalAlignment="Top" Opacity="0" />
-            <!-- the lower part of the hero fades into the dark base colour: the picture simply ends in the scene, no edge -->
-            <Rectangle x:Name="HeroFade" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed" IsHitTestVisible="False">
+            <!-- the hero's lower part dissolves, column by column, into its own edge colours (a tiny per-column bitmap, stretched smoothly): no cut-off of the picture's detail -->
+            <Image x:Name="HeroBlend" Stretch="Fill" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed" IsHitTestVisible="False" />
+            <!-- soft shade: starts inside the hero and deepens towards the bottom, so text stays readable while the colours of the art continue -->
+            <Rectangle x:Name="ExtShade" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed" IsHitTestVisible="False">
                 <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
                         <GradientStop Color="#000B0D12" Offset="0" />
-                        <GradientStop Color="#180B0D12" Offset="0.2" />
-                        <GradientStop Color="#580B0D12" Offset="0.4" />
-                        <GradientStop Color="#A70B0D12" Offset="0.6" />
-                        <GradientStop Color="#E70B0D12" Offset="0.8" />
-                        <GradientStop Color="#FF0B0D12" Offset="1" />
+                        <GradientStop Color="#200B0D12" Offset="0.15" />
+                        <GradientStop Color="#580B0D12" Offset="0.35" />
+                        <GradientStop Color="#820B0D12" Offset="0.6" />
+                        <GradientStop Color="#980B0D12" Offset="0.82" />
+                        <GradientStop Color="#A00B0D12" Offset="1" />
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
@@ -57,20 +61,21 @@
             <Rectangle>
                 <Rectangle.Fill>
                     <LinearGradientBrush StartPoint="0.5,1" EndPoint="0.5,0">
-                        <GradientStop Color="#E60B0D12" Offset="0" />
-                        <GradientStop Color="#D70B0D12" Offset="0.1" />
-                        <GradientStop Color="#B00B0D12" Offset="0.2" />
-                        <GradientStop Color="#790B0D12" Offset="0.3" />
-                        <GradientStop Color="#400B0D12" Offset="0.4" />
-                        <GradientStop Color="#150B0D12" Offset="0.5" />
-                        <GradientStop Color="#070B0D12" Offset="0.56" />
+                        <GradientStop Color="#660B0D12" Offset="0" />
+                        <GradientStop Color="#5F0B0D12" Offset="0.1" />
+                        <GradientStop Color="#4D0B0D12" Offset="0.2" />
+                        <GradientStop Color="#350B0D12" Offset="0.3" />
+                        <GradientStop Color="#1C0B0D12" Offset="0.4" />
+                        <GradientStop Color="#090B0D12" Offset="0.5" />
+                        <GradientStop Color="#030B0D12" Offset="0.56" />
                         <GradientStop Color="#000B0D12" Offset="0.62" />
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
-                    <!-- separate logo layer, composed on the hero where Steam pins it -->
-            <Image x:Name="BgLogo" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" />
-        </Grid>
+                            </Grid>
+
+        <!-- game logo: its own layer (full opacity), placed in the safe area between the navigation, the carousel and the title -->
+        <Image x:Name="BgLogo" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" />
 
         <Grid>
             <Grid.ColumnDefinitions>

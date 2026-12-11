@@ -32,7 +32,7 @@ public sealed partial class GameViewModel : ObservableObject
     public void RequestSelect() => _select(this);
     public void RequestLaunch() => _launch(this);
 
-    private static BitmapImage? Load(string? path, ref string? loadedPath, ref BitmapImage? cache, int width)
+    private static BitmapImage? Load(string? path, ref string? loadedPath, ref BitmapImage? cache, int width, bool physical = false)
     {
         if (path != loadedPath) { loadedPath = path; cache = null; }
         if (cache is null && !string.IsNullOrEmpty(path) && File.Exists(path))
@@ -40,7 +40,7 @@ public sealed partial class GameViewModel : ObservableObject
             try
             {
                 var bi = new BitmapImage();
-                if (width > 0) { bi.DecodePixelWidth = width; bi.DecodePixelType = DecodePixelType.Logical; }   // width 0 = natural size
+                if (width > 0) { bi.DecodePixelWidth = width; bi.DecodePixelType = physical ? DecodePixelType.Physical : DecodePixelType.Logical; }   // width 0 = natural size
                 bi.UriSource = new Uri(path);
                 cache = bi;
             }
@@ -51,7 +51,9 @@ public sealed partial class GameViewModel : ObservableObject
 
     public ImageSource? CoverImage => Load(Model.CoverPath, ref _coverPath, ref _cover, 320);
     /// <summary>Only a real wide background/hero image. Covers and icons are never stretched over the whole window.</summary>
-    public ImageSource? BackgroundImage => Load(Model.BackgroundPath, ref _bgPath, ref _bg, 0);      // 0 = the original resolution (heroes are 3840 px wide)
+    /// <summary>Decode width for hero art = the width of the screen in physical pixels (1920 on a 1080p display, 3840 on 4K): full sharpness where it can be seen, no extra memory where it cannot.</summary>
+    public static int HeroDecodeWidth { get; set; } = 1920;
+    public ImageSource? BackgroundImage => Load(Model.BackgroundPath, ref _bgPath, ref _bg, HeroDecodeWidth, physical: true);
 
     /// <summary>The separate logo layer that belongs on the hero image, and where Steam pins it.</summary>
     public ImageSource? LogoImage => Load(Model.LogoPath, ref _logoPath, ref _logo, 1280);

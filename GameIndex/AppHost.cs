@@ -29,14 +29,15 @@ public sealed class AppHost : IDisposable
     {
         var paths = new AppPaths();
         Log.Init(paths.LogsDir);
+        StartupTrace.Begin(paths.LogsDir);
         Log.Info($"GameIndex starting. Root={paths.Root} Portable={paths.IsPortable}");
         if (paths.Warning is not null) Log.Warn(paths.Warning);
 
-        var settings = new SettingsService(paths.SettingsFile);
+        var settings = StartupTrace.Measure("settings loaded", () => new SettingsService(paths.SettingsFile));
         GameIndex.Services.Loc.SetLanguage(settings.Current.Language);
         var db = new Db(paths.DatabaseFile, paths.BackupsDir, paths.Root);
-        db.Initialize();
-        db.AutoBackup(settings.Current.BackupDirectory);
+        StartupTrace.Measure("database opened + integrity check + migrations", db.Initialize);
+        // the daily backup (VACUUM INTO) is not needed to show the window: MainWindow runs db.AutoBackup shortly after the first frame
 
         var cookies = new System.Net.CookieContainer();
         var steamCommunity = new Uri("https://steamcommunity.com");
@@ -60,6 +61,7 @@ public sealed class AppHost : IDisposable
             Info = new GameInfoService(db, settings, integrations, artwork, http),
             Tracker = new PlaytimeTracker(db)
         };
+        StartupTrace.Mark("AppHost ready (paths, settings, database, integrations)");
         return Instance;
     }
 

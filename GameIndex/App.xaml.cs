@@ -19,6 +19,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        StartupTrace.Mark("OnLaunched entered (runtime + XAML framework are up)");
         Taskbar.SetAppId();                       // taskbar button, pinning and jump list all belong to "GameIndex.Launcher"
         var host = AppHost.Create();
 

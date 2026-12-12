@@ -249,3 +249,8 @@ Measured on a real machine (`Logs\startup.log`): first launch ~30 s, second ~0.4
 * `MainWindow.xaml.cs`: `_resizeTimer` is now `Microsoft.UI.Dispatching.DispatcherQueueTimer` (the file imports both `Microsoft.UI.Dispatching` and `Windows.System`, which both define that name).
 * `StartupTrace.Write()` works on a null-checked local copy of the log path.
 * The 25 `WMC*` XAML errors of the failing build were a cascade of the single C# error: the project's own assembly was never produced, so `GameCard`, `StatTile`, `vm:GameViewModel` ... could not be resolved.
+
+## Test hotfix
+`Db` announces readiness through ONE `TaskCompletionSource`: `Open()` waits for it and `BeginInitialize()` returns it. Before, `Open()` was released by a separate event that fired a moment before the
+`BeginInitialize()` task completed (the task still ran `ScheduleIntegrityCheck()`), so "Open() returned" did not imply "the task is completed". New tests: the contract on 40 independent databases,
+and failure propagation (no hang, every caller gets the same error).

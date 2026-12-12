@@ -98,11 +98,12 @@ public sealed partial class Db
     ];
 
     // ---------- initialization (can run on a pool thread; Open() waits for it) ----------
-    private readonly ManualResetEventSlim _ready = new(false);
+    // Readiness is announced by ONE event: this task completes when the schema exists and the migrations have run. Open() waits for it, BeginInitialize() returns it,
+    // so "Open() has returned" implies "the task returned by BeginInitialize() is completed" - there is no second signal that could be a moment earlier or later.
+    private readonly TaskCompletionSource _readyTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object _initGate = new();
-    private Task? _initTask;
+    private bool _initBegun;
     private int _initThread;
-    private Exception? _initError;
 
     private string DataDir => Path.GetDirectoryName(_file)!;
     private string RunningMarker => Path.Combine(DataDir, ".running");                // exists while a session is open; still there on the next start = the last session did not end cleanly
@@ -112,10 +113,14 @@ public sealed partial class Db
     /// <summary>Raised (on a pool thread) when the scheduled integrity check finds a problem. Recovery happens on the next start.</summary>
     public event Action<string>? IntegrityProblem;
 
-    /// <summary>Starts the initialization once, on a pool thread. Safe to call repeatedly.</summary>
+    /// <summary>Starts the initialization once, on a pool thread. Safe to call repeatedly. The returned task completes (or faults) when the database is ready.</summary>
     public Task BeginInitialize()
     {
-        lock (_initGate) return _initTask ??= Task.Run(InitializeCore);
+        lock (_initGate)
+        {
+            if (!_initBegun) { _initBegun = true; _ = Task.Run(InitializeCore); }     // InitializeCore never throws: the outcome travels through _readyTcs
+            return _readyTcs.Task;
+        }
     }
 
     /// <summary>Synchronous variant (tests, tools): same work, the caller waits.</summary>
@@ -133,47 +138,50 @@ public sealed partial class Db
 
     private void WaitReady()
     {
-        if (!_ready.IsSet)
+        var ready = _readyTcs.Task;
+        if (!ready.IsCompleted)
         {
-            if (Environment.CurrentManagedThreadId == _initThread) return;       // the initializer itself
-            BeginInitialize();                                                   // callers that never started it (tests)
-            _ready.Wait();
+            if (Environment.CurrentManagedThreadId == _initThread) return;       // the initializer itself (the migrations open connections)
+            BeginInitialize();                                                   // callers that never started it (tests, tools)
+            try { ready.Wait(); } catch (AggregateException) { }                 // never throws from here; the outcome is evaluated below, identically for every caller
         }
-        if (_initError is not null) throw new InvalidOperationException("The database could not be initialized.", _initError);
+        if (ready.IsFaulted) throw new InvalidOperationException("The database could not be initialized.", ready.Exception!.GetBaseException());
     }
 
     private void InitializeCore()
     {
         _initThread = Environment.CurrentManagedThreadId;
+        try { InitializeSteps(); }
+        catch (Exception ex) { _readyTcs.TrySetException(ex); return; }          // every waiting Open() and the BeginInitialize() task see this exception, nobody hangs
+        _readyTcs.TrySetResult();                                                // announced after the schema + migrations + markers, never before
+        ScheduleIntegrityCheck();                                                // after the announcement: it must not delay anyone
+    }
+
+    private void InitializeSteps()
+    {
         var verified = false;
-        try
+        StartupTrace.Mark("database: initialization started");
+        Directory.CreateDirectory(DataDir);
+        Directory.CreateDirectory(_backupDir);
+        var existed = File.Exists(_file);
+        // The only realistic way a SQLite file gets damaged is a session that ends abnormally (crash, power loss, kill). If the last one did, verify BEFORE use, exactly as before.
+        if (existed && (File.Exists(RunningMarker) || File.Exists(RecoverMarker)))
         {
-            StartupTrace.Mark("database: initialization started");
-            Directory.CreateDirectory(DataDir);
-            Directory.CreateDirectory(_backupDir);
-            var existed = File.Exists(_file);
-            // The only realistic way a SQLite file gets damaged is a session that ends abnormally (crash, power loss, kill). If the last one did, verify BEFORE use, exactly as before.
-            if (existed && (File.Exists(RunningMarker) || File.Exists(RecoverMarker)))
-            {
-                var healthy = StartupTrace.Measure("database: integrity check (the previous session did not end cleanly)", () => IsHealthy(_file));
-                if (!healthy) Recover();
-                else { TryDelete(RecoverMarker); verified = true; }
-            }
-            StartupTrace.Measure("database: SQLite provider + native library", WarmUp);
-            try { StartupTrace.Measure("database: schema + migrations", Migrate); }
-            catch (SqliteException ex) when (existed)                              // not a database / damaged beyond opening: same recovery as the integrity check
-            {
-                Log.Error("Database could not be opened (" + ex.Message + "); attempting recovery");
-                Recover();
-                Migrate();
-            }
-            File.WriteAllText(RunningMarker, DateTime.UtcNow.ToString("O"));
-            if (verified || !existed) TryWrite(CheckedMarker);
-            StartupTrace.Mark("database: ready");
+            var healthy = StartupTrace.Measure("database: integrity check (the previous session did not end cleanly)", () => IsHealthy(_file));
+            if (!healthy) Recover();
+            else { TryDelete(RecoverMarker); verified = true; }
         }
-        catch (Exception ex) { _initError = ex; throw; }
-        finally { _ready.Set(); }
-        ScheduleIntegrityCheck();
+        StartupTrace.Measure("database: SQLite provider + native library", WarmUp);
+        try { StartupTrace.Measure("database: schema + migrations", Migrate); }
+        catch (SqliteException ex) when (existed)                              // not a database / damaged beyond opening: same recovery as the integrity check
+        {
+            Log.Error("Database could not be opened (" + ex.Message + "); attempting recovery");
+            Recover();
+            Migrate();
+        }
+        File.WriteAllText(RunningMarker, DateTime.UtcNow.ToString("O"));
+        if (verified || !existed) TryWrite(CheckedMarker);
+        StartupTrace.Mark("database: ready");
     }
 
     private void Recover()
@@ -199,11 +207,15 @@ public sealed partial class Db
             if (DateTime.UtcNow - last < TimeSpan.FromDays(7)) return;
             _ = Task.Run(async () =>
             {
-                await Task.Delay(TimeSpan.FromSeconds(20));
-                if (StartupTrace.Measure("database: scheduled integrity check (background)", () => IsHealthy(_file))) { TryWrite(CheckedMarker); return; }
-                TryWrite(RecoverMarker);
-                Log.Error("Scheduled integrity check failed; recovery will run at the next start");
-                IntegrityProblem?.Invoke("The database has a problem. It will be repaired from the newest backup the next time GameIndex starts.");
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(20));
+                    if (StartupTrace.Measure("database: scheduled integrity check (background)", () => IsHealthy(_file))) { TryWrite(CheckedMarker); return; }
+                    TryWrite(RecoverMarker);
+                    Log.Error("Scheduled integrity check failed; recovery will run at the next start");
+                    IntegrityProblem?.Invoke("The database has a problem. It will be repaired from the newest backup the next time GameIndex starts.");
+                }
+                catch (Exception ex) { Log.Warn("Scheduled integrity check could not run: " + ex.Message); }      // observed here, never left unobserved
             });
         }
         catch (Exception ex) { Log.Warn("Could not schedule the integrity check: " + ex.Message); }

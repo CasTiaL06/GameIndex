@@ -466,7 +466,7 @@ public class StartupDatabaseTests : IDisposable
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "gi_start_" + Guid.NewGuid().ToString("N"));
     public StartupDatabaseTests() => Directory.CreateDirectory(_dir);
     public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); try { Directory.Delete(_dir, true); } catch { } }
-    private Db Make() => new(Path.Combine(_dir, "d", "t.db"), Path.Combine(_dir, "bk"), _dir);
+    private Db Make(string name = "d") => new(Path.Combine(_dir, name, "t.db"), Path.Combine(_dir, "bk_" + name), _dir);
 
     [Fact] public void Open_WaitsForTheBackgroundInitialization()
     {
@@ -480,9 +480,40 @@ public class StartupDatabaseTests : IDisposable
     [Fact] public async Task ManyThreadsOpeningDuringInitialization_AllSucceed()
     {
         var db = Make();
-        var tasks = Enumerable.Range(0, 8).Select(_ => Task.Run(() => { using var c = db.Open(); return c.State; })).ToArray();
-        db.BeginInitialize();
-        foreach (var s in await Task.WhenAll(tasks)) Assert.Equal(System.Data.ConnectionState.Open, s);
+        var openers = Enumerable.Range(0, 16).Select(_ => Task.Run(() =>
+        {
+            using var c = db.Open();                                                     // some of these start before the initialization, some during it
+            using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT COUNT(*) FROM games";
+            return (c.State, Rows: (long)cmd.ExecuteScalar()!);                          // the schema must already exist for every one of them
+        })).ToArray();
+        var initialization = db.BeginInitialize();
+        foreach (var r in await Task.WhenAll(openers)) { Assert.Equal(System.Data.ConnectionState.Open, r.State); Assert.Equal(0L, r.Rows); }
+        await initialization;                                                            // observed: a failure of the initialization would surface here
+    }
+
+    [Fact] public void OpenReturning_ImpliesTheInitializationTaskIsCompleted_EveryTime()
+    {
+        // The contract behind Open_WaitsForTheBackgroundInitialization, checked on many independent databases so a window of even a few microseconds would show.
+        for (var i = 0; i < 40; i++)
+        {
+            var db = Make("n" + i);
+            var task = db.BeginInitialize();
+            using var c = db.Open();
+            Assert.True(task.IsCompletedSuccessfully, $"iteration {i}: Open() returned while the task of BeginInitialize() was not completed");
+        }
+    }
+
+    [Fact] public async Task FailedInitialization_IsReportedToEveryCaller_AndNobodyHangs()
+    {
+        var blocker = Path.Combine(_dir, "blocker"); File.WriteAllText(blocker, "this is a file, so no directory can be created below it");
+        var db = new Db(Path.Combine(blocker, "t.db"), Path.Combine(_dir, "bkx"), _dir);
+        var task = db.BeginInitialize();
+        var open = Task.Run(() => db.Open());
+        Assert.Same(open, await Task.WhenAny(open, Task.Delay(TimeSpan.FromSeconds(20))));       // returns, does not wait forever
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => open);               // Open() reports the failure ...
+        Assert.NotNull(ex.InnerException);                                                       // ... with the real cause attached
+        await Assert.ThrowsAnyAsync<Exception>(() => task);                                      // ... and so does the task of BeginInitialize()
+        Assert.Throws<InvalidOperationException>(() => db.Open());                               // later callers get the same answer, not a hang and not a half-initialized database
     }
 
     [Fact] public void CleanShutdownMarker_IsWrittenAndRemoved()
@@ -497,7 +528,7 @@ public class StartupDatabaseTests : IDisposable
     [Fact] public void CrashedSession_IsVerifiedBeforeUse_AndAGarbageFileIsRecoveredFromBackup()
     {
         var db = Make(); db.Initialize();
-        db.Backup(Path.Combine(_dir, "bk"));                                            // a healthy backup exists
+        db.Backup();                                                                    // a healthy backup exists, in the database's own backup folder
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         File.WriteAllText(Path.Combine(_dir, "d", "t.db"), "this is not a database");   // damaged file + the marker of a session that never ended
         File.WriteAllText(Path.Combine(_dir, "d", ".running"), "x");
@@ -518,7 +549,7 @@ public class StartupTraceTests
             StartupTrace.Mark("first"); StartupTrace.FlushNow();
             StartupTrace.Mark("second"); StartupTrace.FlushNow(); StartupTrace.FlushNow();
             var text = File.ReadAllText(Path.Combine(dir, "startup.log"));
-            Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(text, "=== session ").Count);    // the old log repeated the whole launch under a second heading
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(text, "=== session "));    // the old log repeated the whole launch under a second heading
             Assert.Contains("first", text); Assert.Contains("second", text);
         }
         finally { try { Directory.Delete(dir, true); } catch { } }

@@ -244,3 +244,8 @@ Measured on a real machine (`Logs\startup.log`): first launch ~30 s, second ~0.4
 * **StartupTrace v2**: one block per launch (session id), monotonic time since process creation, timeline of assembly loads with the longest waits, and a diagnosis (files loaded, unsigned, Mark-of-the-Web).
 * **Startup cover** is no longer a fixed-length animation: it leaves when the library is on screen (0.9 s minimum branding).
 * **Background**: the picture, its dissolve and the extension are one bitmap computed per pixel (`HeroBackdrop`), no separate layers.
+
+## Build hotfix
+* `MainWindow.xaml.cs`: `_resizeTimer` is now `Microsoft.UI.Dispatching.DispatcherQueueTimer` (the file imports both `Microsoft.UI.Dispatching` and `Windows.System`, which both define that name).
+* `StartupTrace.Write()` works on a null-checked local copy of the log path.
+* The 25 `WMC*` XAML errors of the failing build were a cascade of the single C# error: the project's own assembly was never produced, so `GameCard`, `StatTile`, `vm:GameViewModel` ... could not be resolved.

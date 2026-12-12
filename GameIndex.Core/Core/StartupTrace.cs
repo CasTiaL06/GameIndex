@@ -155,6 +155,8 @@ public static class StartupTrace
 
     private static void Write()
     {
+        var file = _file;                                   // local copy: Begin() may run on another thread
+        if (file is null) return;
         try
         {
             List<Entry> entries; List<Asm> asms; string diagnosis;
@@ -173,13 +175,13 @@ public static class StartupTrace
             }
             if (diagnosis.Length > 0) sb.Append(diagnosis);
 
-            var all = File.Exists(_file) ? File.ReadAllText(_file) : "";
+            var all = File.Exists(file) ? File.ReadAllText(file) : "";
             var blocks = new List<string>();
             foreach (var part in all.Split("=== session ", StringSplitOptions.RemoveEmptyEntries))
                 if (!part.StartsWith(Session)) blocks.Add("=== session " + part.TrimEnd() + Environment.NewLine);
             if (blocks.Count > 4) blocks = blocks.Skip(blocks.Count - 4).ToList();
             blocks.Add(sb.ToString());
-            File.WriteAllText(_file, string.Concat(blocks));
+            File.WriteAllText(file, string.Concat(blocks));
         }
         catch { /* diagnostics must never affect the app */ }
     }

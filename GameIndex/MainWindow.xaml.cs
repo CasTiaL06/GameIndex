@@ -421,7 +421,7 @@ public sealed partial class MainWindow : Window
 
     // ---------- background cross-fade ----------
     private string? _composedKey;                          // path|width|height of the background bitmap that is on screen
-    private DispatcherQueueTimer? _resizeTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _resizeTimer;
 
     private (int Width, int Height) BackgroundPixels()
     {

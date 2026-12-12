@@ -18,12 +18,8 @@
                     </LinearGradientBrush>
                 </Rectangle.Fill>
             </Rectangle>
-            <!-- colour extension: the art's own bottom-edge colours continue downwards under the hero (never a copy, mirror or repeat of the picture) -->
-            <Rectangle x:Name="HeroExtend" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed" IsHitTestVisible="False" />
             <Image x:Name="BgA" Stretch="Uniform" VerticalAlignment="Top" />
             <Image x:Name="BgB" Stretch="Uniform" VerticalAlignment="Top" Opacity="0" />
-            <!-- the hero's lower part dissolves, column by column, into its own edge colours (a tiny per-column bitmap, stretched smoothly): no cut-off of the picture's detail -->
-            <Image x:Name="HeroBlend" Stretch="Fill" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed" IsHitTestVisible="False" />
             <!-- soft shade: starts inside the hero and deepens towards the bottom, so text stays readable while the colours of the art continue -->
             <Rectangle x:Name="ExtShade" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed" IsHitTestVisible="False">
                 <Rectangle.Fill>

@@ -81,7 +81,7 @@ public sealed partial class MainWindow : Window
         _hotkey = new GlobalHotkey(Platform.Hwnd(this));
         _hotkey.Pressed += () => DispatcherQueue.TryEnqueue(ToggleMain);
         _defaultFallback = FallbackGradient.Fill;
-        BackgroundHost.SizeChanged += (_, _) => { LayoutHero(); DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, LayoutHero); };   // re-fit on resize (and once more after the layout pass)
+        BackgroundHost.SizeChanged += (_, _) => { LayoutHero(); DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, LayoutHero); QueueBackgroundRefresh(); };   // re-fit on resize (and once more after the layout pass)
         Sidebar.SizeChanged += (_, _) => LayoutHero();
         InfoPanel.SizeChanged += (_, _) => LayoutHero();
         CarouselScroller.SizeChanged += (_, _) => LayoutHero();
@@ -130,6 +130,7 @@ public sealed partial class MainWindow : Window
             ViewBar.SelectedItem = ViewBar.Items[(int)ViewModel.ViewMode];
             await ViewModel.ReloadAsync();
             StartupTrace.Mark("library from the local database is on screen");
+            RequestIntroFade();
             if (_pendingCommand is not null) { var c = _pendingCommand; _pendingCommand = null; RunCommand(c); }
             _h.Artwork.ExeIconProvider = Platform.ExtractExeIconAsync;
             _h.Tracker.Start();                                      // cheap, and session tracking must not miss a launch
@@ -419,17 +420,64 @@ public sealed partial class MainWindow : Window
     }
 
     // ---------- background cross-fade ----------
-    private void UpdateBackground(bool animate = true)
+    private string? _composedKey;                          // path|width|height of the background bitmap that is on screen
+    private DispatcherQueueTimer? _resizeTimer;
+
+    private (int Width, int Height) BackgroundPixels()
     {
-        ImageSource? src = ViewModel.Selected?.BackgroundImage;
-        var custom = _h.Settings.Current.CustomBackgroundImage;
-        if (src is null && !string.IsNullOrEmpty(custom) && File.Exists(custom))
-            src = new BitmapImage(new Uri(custom)) { DecodePixelWidth = 1920 };
+        var scale = BackgroundHost.XamlRoot?.RasterizationScale ?? 1.0;
+        return ((int)Math.Round(BackgroundHost.ActualWidth * scale), (int)Math.Round(BackgroundHost.ActualHeight * scale));
+    }
+
+    /// <summary>The window size or the selected game changed: build (or rebuild) the background. Layout changes are debounced so dragging a window edge does not recompute on every pixel.</summary>
+    private void QueueBackgroundRefresh()
+    {
+        if (_resizeTimer is null)
+        {
+            _resizeTimer = DispatcherQueue.CreateTimer();
+            _resizeTimer.IsRepeating = false;
+            _resizeTimer.Tick += (_, _) => { _resizeTimer!.Stop(); UpdateBackground(false); };
+        }
+        _resizeTimer.Stop();
+        _resizeTimer.Interval = TimeSpan.FromMilliseconds(_composedKey is null ? 60 : 160);
+        _resizeTimer.Start();
+    }
+
+    private async void UpdateBackground(bool animate = true)
+    {
+        var sel = ViewModel.Selected;
+        var heroPath = sel is not null && sel.HasHero ? sel.Model.BackgroundPath : null;
+        var token = ++_bgToken;                            // a result that arrives after a newer request is dropped (fast game switching, resizing)
+        ImageSource? src; var fitTop = false; var sameGame = false;
+        if (heroPath is not null)
+        {
+            var (pw, ph) = BackgroundPixels();
+            if (pw < 64 || ph < 64) return;                // layout not ready yet: the first SizeChanged asks again
+            var key = $"{heroPath}|{pw}|{ph}";
+            if (key == _composedKey) return;
+            sameGame = _composedKey?.StartsWith(heroPath + "|", StringComparison.Ordinal) == true;
+            var composed = await HeroComposer.ComposeAsync(heroPath, pw, ph);
+            if (token != _bgToken) return;
+            if (composed is not null)
+            {
+                var wb = new WriteableBitmap(composed.Width, composed.Height);
+                using (var stream = wb.PixelBuffer.AsStream()) stream.Write(composed.Bgra, 0, composed.Bgra.Length);
+                src = wb; _heroAspect = composed.Aspect; _composedKey = key;
+            }
+            else { src = sel!.BackgroundImage; fitTop = true; _heroAspect = 1240.0 / 3840.0; _composedKey = null; }   // could not compose: show the picture itself, fitted to the width
+        }
+        else
+        {
+            _composedKey = null; _heroAspect = 0;
+            src = null;
+            var custom = _h.Settings.Current.CustomBackgroundImage;
+            if (!string.IsNullOrEmpty(custom) && File.Exists(custom)) src = new BitmapImage(new Uri(custom)) { DecodePixelWidth = 1920 };
+        }
         if (ReferenceEquals(src, _currentBg)) return;
         _currentBg = src;
-        var isHero = ViewModel.Selected?.BackgroundImage is not null;     // the game's own wide art (not the optional custom wallpaper)
-        SetBackgroundMode(isHero);
-        TrackHero(isHero ? src : null, isHero ? ViewModel.Selected?.Model.BackgroundPath : null);
+        SetBackgroundMode(fitTop);
+        LayoutHero();
+        if (sameGame) animate = false;                     // only the size changed: swap without a fade
 
         if (_bgSb is not null) { _bgSb.Stop(); if (BgB.Source is not null) BgA.Source = BgB.Source; BgB.Opacity = 0; BgA.Opacity = 1; }
         if (!animate || !_h.Settings.Current.AnimationsEnabled) { BgA.Source = src; BgA.Opacity = 1; BgB.Source = null; BgB.Opacity = 0; return; }
@@ -468,9 +516,10 @@ public sealed partial class MainWindow : Window
     private void PlayIntroCore()
     {
         IntroOverlay.Visibility = Visibility.Visible; IntroOverlay.Opacity = 1;
-        // watchdog: whatever happens, the cover is gone after 5 seconds
+        _introClock = System.Diagnostics.Stopwatch.StartNew();
+        // The cover goes as soon as the library is on screen (RequestIntroFade) - never later than needed. Watchdog: whatever happens, it is gone after 15 seconds.
         var guard = DispatcherQueue.CreateTimer();
-        guard.Interval = TimeSpan.FromSeconds(5); guard.IsRepeating = false;
+        guard.Interval = TimeSpan.FromSeconds(15); guard.IsRepeating = false;
         guard.Tick += (_, _) => { guard.Stop(); if (IntroOverlay.Visibility == Visibility.Visible) FinishIntro(); };
         guard.Start();
         var main = new Storyboard(); var spin = new Storyboard();
@@ -493,10 +542,8 @@ public sealed partial class MainWindow : Window
         Add(main, IntroTitleXf, "ScaleX", 1.15, 1, 0.55, 1.2, outCubic); Add(main, IntroTitleXf, "ScaleY", 1.15, 1, 0.55, 1.2, outCubic);
         Add(main, IntroSub, "Opacity", 0, 0.85, 1.1, 0.6, outCubic);
         Add(main, IntroBar, "Width", 0, 260, 0.3, 1.35, new CubicEase { EasingMode = EasingMode.EaseInOut }, dependent: true);
-        Add(main, IntroOverlay, "Opacity", 1, 0, 1.75, 0.5, new CubicEase { EasingMode = EasingMode.EaseIn });      // fade out, revealing the app
         Add(spin, IntroRing1Xf, "Angle", 0, 360, 0, 7, null, false, true);
         Add(spin, IntroRing2Xf, "Angle", 360, 0, 0, 11, null, false, true);
-        main.Completed += (_, _) => FinishIntro();
         _introSb = main; _introSpin = spin;
         spin.Begin(); main.Begin();
     }
@@ -510,6 +557,18 @@ public sealed partial class MainWindow : Window
         try
         {
             await Task.Delay(1500);
+            _ = Task.Run(async () =>                                                                 // what was loaded, signed or not, from the internet or not -> startup.log; unsigned files are opened early next time
+            {
+                await Task.Delay(2500);
+                var unsigned = StartupTrace.Diagnose(AppContext.BaseDirectory);
+                try
+                {
+                    var file = Path.Combine(_h.Paths.CacheDir, "prewarm.txt");
+                    Directory.CreateDirectory(_h.Paths.CacheDir);
+                    File.WriteAllLines(file, unsigned);
+                }
+                catch { }
+            });
             await Task.Run(() => { StartupTrace.Measure("daily backup check", () => _h.Db.AutoBackup(_h.Settings.Current.BackupDirectory)); });
             _h.Discovery.StartBackground();
             _ = _h.Info.RefreshStaleAsync(forceStats: true).ContinueWith(_ => StartupTrace.Mark("background refresh pass finished (playtime, sizes, artwork)"), TaskScheduler.Default)
@@ -517,6 +576,32 @@ public sealed partial class MainWindow : Window
             StartupTrace.Mark("background work started");
         }
         catch (Exception ex) { Log.Warn("Background start failed: " + ex.Message); }
+    }
+
+    private System.Diagnostics.Stopwatch? _introClock;
+    private bool _introFading;
+
+    /// <summary>
+    /// Called when the library is on screen. The cover stays for a short moment of branding (0.9 s since it appeared) and not a millisecond longer:
+    /// on a fast start it is gone at once, on a slow one it simply stays until the app is really ready - it never adds a fixed wait.
+    /// </summary>
+    private void RequestIntroFade()
+    {
+        if (_introFading || IntroOverlay.Visibility != Visibility.Visible) return;
+        _introFading = true;
+        var wait = Math.Max(0.0, 0.9 - (_introClock?.Elapsed.TotalSeconds ?? 1.0));
+        var t = DispatcherQueue.CreateTimer();
+        t.Interval = TimeSpan.FromSeconds(Math.Max(0.01, wait)); t.IsRepeating = false;
+        t.Tick += (_, _) =>
+        {
+            t.Stop();
+            var fade = new Storyboard();
+            var a = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation { To = 0, Duration = new Duration(TimeSpan.FromSeconds(0.35)), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+            Storyboard.SetTarget(a, IntroOverlay); Storyboard.SetTargetProperty(a, "Opacity"); fade.Children.Add(a);
+            fade.Completed += (_, _) => { StartupTrace.Mark("startup cover gone"); FinishIntro(); };
+            fade.Begin();
+        };
+        t.Start();
     }
 
     private SettingsViewModel CreateSettingsVm()
@@ -551,63 +636,19 @@ public sealed partial class MainWindow : Window
     // ---------- hero + logo: one continuous picture, never cropped ----------
     private int _bgToken;                                   // bumped whenever the background changes: late results (decoded images, edge colours) of an earlier game are dropped
 
-    /// <summary>A game's own wide art keeps its proportions (fitted to the width, top-aligned); only the optional custom wallpaper fills the window.</summary>
-    private void SetBackgroundMode(bool hero)
+    /// <summary>The composed background has exactly the shape of the window (picture on top, its colours below), so it fills the window; only the fallback (the raw picture) is fitted to the width.</summary>
+    private void SetBackgroundMode(bool fitTop)
     {
         foreach (var img in new[] { BgA, BgB })
         {
-            img.Stretch = hero ? Stretch.Uniform : Stretch.UniformToFill;
-            img.VerticalAlignment = hero ? VerticalAlignment.Top : VerticalAlignment.Stretch;
+            img.Stretch = fitTop ? Stretch.Uniform : Stretch.UniformToFill;
+            img.VerticalAlignment = fitTop ? VerticalAlignment.Top : VerticalAlignment.Stretch;
         }
-    }
-
-    private async void TrackHero(ImageSource? hero, string? path)
-    {
-        var token = ++_bgToken;
-        _heroAspect = 0;
-        HeroExtend.Fill = null; HeroBlend.Source = null;
-        if (hero is BitmapImage bi)
-        {
-            void Apply() { if (token == _bgToken && bi.PixelWidth > 0) { _heroAspect = (double)bi.PixelHeight / bi.PixelWidth; LayoutHero(); } }
-            if (bi.PixelWidth > 0) Apply();
-            else { void Opened(object s, RoutedEventArgs e) { bi.ImageOpened -= Opened; Apply(); } bi.ImageOpened += Opened; }
-            if (path is not null)
-            {
-                var strip = await Platform.EdgeStripAsync(path);
-                if (token == _bgToken && strip is not null)          // still the same game? (fast switching)
-                {
-                    var brush = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0.5), EndPoint = new Windows.Foundation.Point(1, 0.5) };
-                    for (var i = 0; i < strip.Length; i++) brush.GradientStops.Add(new GradientStop { Color = strip[i], Offset = i / (double)(strip.Length - 1) });
-                    HeroExtend.Fill = brush;
-                    HeroBlend.Source = BuildBlend(strip);
-                }
-            }
-        }
-        LayoutHero();
-    }
-
-    /// <summary>One tiny bitmap (a column per colour, 16 rows): the colour is the picture's edge colour, the alpha ramps from 0 to 1 (smoothstep) downwards.</summary>
-    private static WriteableBitmap BuildBlend(Windows.UI.Color[] strip)
-    {
-        const int rows = 16;
-        var wb = new WriteableBitmap(strip.Length, rows);
-        var buf = new byte[strip.Length * rows * 4];
-        for (var y = 0; y < rows; y++)
-        {
-            var t = (y + 0.5) / rows; var a = t * t * (3 - 2 * t);
-            for (var x = 0; x < strip.Length; x++)
-            {
-                var i = (y * strip.Length + x) * 4;
-                buf[i] = (byte)(strip[x].B * a); buf[i + 1] = (byte)(strip[x].G * a); buf[i + 2] = (byte)(strip[x].R * a); buf[i + 3] = (byte)(255 * a);   // premultiplied BGRA
-            }
-        }
-        using (var stream = wb.PixelBuffer.AsStream()) stream.Write(buf, 0, buf.Length);
-        return wb;
     }
 
     private void UpdateLogo(GameViewModel? sel)
     {
-        var logo = sel is not null && sel.BackgroundImage is not null ? sel.LogoImage : null;     // the logo belongs on its hero
+        var logo = sel is not null && sel.HasHero ? sel.LogoImage : null;     // the logo belongs on its hero
         BgLogo.Source = logo;
         _logoPos = sel?.LogoPlacement ?? LogoPosition.Default;
         _logoAspect = 0;
@@ -629,25 +670,14 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Geometry of the hero as drawn (width-fitted, top-aligned) and of everything that continues it:
-    /// the colour extension starts a little UNDER the hero's bottom edge (so no hairline can appear) and runs to the bottom of the window;
-    /// the soft shade starts inside the hero and deepens downwards. The logo goes into the safe area between navigation, carousel and title.
+    /// The soft shade starts inside the picture and deepens downwards (a smooth overlay, no edge); the logo goes into the safe area between navigation, carousel and title.
     /// </summary>
     private void LayoutHero()
     {
         double w = BackgroundHost.ActualWidth, hostH = BackgroundHost.ActualHeight;
-        if (_heroAspect <= 0 || w <= 0 || hostH <= 0)
-        {
-            HeroExtend.Visibility = HeroBlend.Visibility = ExtShade.Visibility = Visibility.Collapsed; BgLogo.Visibility = Visibility.Collapsed; return;
-        }
+        if (_heroAspect <= 0 || w <= 0 || hostH <= 0) { ExtShade.Visibility = Visibility.Collapsed; BgLogo.Visibility = Visibility.Collapsed; return; }
         var scale = Math.Min(1.0, hostH / (w * _heroAspect));            // only a very short window shrinks the whole picture (still never cropped)
         double heroW = w * scale, heroH = w * _heroAspect * scale, left = (w - heroW) / 2;
-
-        var extTop = heroH * 0.9;
-        HeroExtend.Margin = new Thickness(left, extTop, 0, 0); HeroExtend.Width = heroW; HeroExtend.Height = Math.Max(0, hostH - extTop);
-        HeroExtend.Visibility = HeroExtend.Fill is null ? Visibility.Collapsed : Visibility.Visible;
-        HeroBlend.Margin = new Thickness(left, heroH * 0.86, 0, 0); HeroBlend.Width = heroW; HeroBlend.Height = heroH * 0.14 + 3;   // +3 px: layout rounding can make the picture 1 px taller than computed; that row must be covered too
-        HeroBlend.Visibility = HeroBlend.Source is null ? Visibility.Collapsed : Visibility.Visible;
         var shadeTop = heroH * 0.62;
         ExtShade.Margin = new Thickness(left, shadeTop, 0, 0); ExtShade.Width = heroW; ExtShade.Height = Math.Max(0, hostH - shadeTop);
         ExtShade.Visibility = Visibility.Visible;
@@ -686,7 +716,7 @@ public sealed partial class MainWindow : Window
     private void UpdateArt()
     {
         var sel = ViewModel.Selected;
-        var art = sel is not null && sel.BackgroundImage is null ? sel.ArtworkImage : null;
+        var art = sel is not null && !sel.HasHero ? sel.ArtworkImage : null;
         UpdateLogo(sel);
         if (sel is null || art is null)
         {

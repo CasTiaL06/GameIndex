@@ -35,10 +35,14 @@ public partial class App : Application
             return;
         }
 
+        host.Db.BeginInitialize();                // background: SQLite + schema; the window and everything else load in parallel, Db.Open() waits when it is needed
+        StartupTrace.Mark("this is the only instance: database initialization started in the background");
+
         // Started with Windows (--minimized) or by a jump-list "launch game" click: stay in the tray / desktop icon instead of popping the window up.
         var startHidden = Environment.GetCommandLineArgs().Contains("--minimized") || command.StartsWith("launch:");
         _window = new MainWindow(host, startHidden, initialCommand: command.StartsWith("launch:") || command == "scan" ? command : null);
         _window.Activate();                    // XAML only loads once the window is activated; a hidden start hides itself in Loaded
         InstanceBridge.StartServer(pipe, msg => _window.HandleCommand(msg));
+        host.Db.IntegrityProblem += message => _window.DispatcherQueue.TryEnqueue(() => _window.ViewModel.StatusText = message);
     }
 }

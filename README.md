@@ -232,3 +232,15 @@ UI language: dark navy/black, cyan → electric blue → violet neon edges (`Neo
 * **League of Legends**: champion splash from Riot's Data Dragon CDN + logo from Wikimedia Commons (both keyless, cached). Games without any art keep the tile, never enlarged beyond native size.
 * **Startup**: `Logs\startup.log` records a timeline since process start (last 5 launches). The Settings and Details pages are built on first open, the daily backup, platform scan,
   playtime/artwork refresh start ~1.5 s after the first frame, directory-size walks run at low I/O priority, the CI publish step uses ReadyToRun (`-p:PublishReadyToRun=true`; remove that flag if it ever fails to build).
+
+## Round 10: cold start, database, trace, background
+Measured on a real machine (`Logs\startup.log`): first launch ~30 s, second ~0.45 s. The work is identical, so the time is spent on the FIRST ACCESS of files Windows has not seen yet.
+* **ReadyToRun removed again.** The previous publish re-compiled 137 files (143 MB, incl. `Microsoft.Windows.SDK.NET.dll` 53 MB) and thereby removed their Microsoft signatures; the warm launch spends 0.1 s in
+  runtime start, so JIT was never the bottleneck. IL assemblies keep their signatures.
+* **`Prewarm`** (module initializer): reads the unsigned/third-party files of the app folder on several threads at once and loads SQLite's provider + native library while WinUI starts, so first-access waits overlap instead of adding up.
+  Next launches also open the files recorded in `Cache\prewarm.txt`.
+* **Database**: `Db.BeginInitialize()` runs in the background right after the single-instance check; every `Db.Open()` waits for it. The full integrity check runs before use only when the previous session ended
+  unexpectedly (`Data\.running` still present / `.needs-recovery`); otherwise at most weekly, 20 s after startup, in the background. A problem found there is repaired at the next start. Migrations and backup/recovery are unchanged.
+* **StartupTrace v2**: one block per launch (session id), monotonic time since process creation, timeline of assembly loads with the longest waits, and a diagnosis (files loaded, unsigned, Mark-of-the-Web).
+* **Startup cover** is no longer a fixed-length animation: it leaves when the library is on screen (0.9 s minimum branding).
+* **Background**: the picture, its dissolve and the extension are one bitmap computed per pixel (`HeroBackdrop`), no separate layers.

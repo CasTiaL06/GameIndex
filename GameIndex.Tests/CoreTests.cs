@@ -402,3 +402,131 @@ public class RiotArtTests
         for (long id = 0; id < 50; id++) Assert.Contains(GameIndex.Core.Services.ArtworkService.PickChampion(ids, id), ids);
     }
 }
+
+
+public class HeroBackdropTests
+{
+    private static byte[] Hero(int w, int h)
+    {
+        var rng = new Random(7); var px = new byte[w * h * 4];
+        for (var y = 0; y < h; y++) for (var x = 0; x < w; x++)
+        {
+            var o = (y * w + x) * 4; var stripe = (x + y) % 40 < 8 ? 90 : 0;
+            px[o] = (byte)Math.Clamp(40 + x * 150 / w + stripe + rng.Next(-12, 12), 0, 255);
+            px[o + 1] = (byte)Math.Clamp(90 + y * 60 / h + rng.Next(-12, 12), 0, 255);
+            px[o + 2] = (byte)Math.Clamp(200 - x * 120 / w + rng.Next(-12, 12), 0, 255);
+            px[o + 3] = 255;
+        }
+        return px;
+    }
+
+    [Fact] public void TopOfThePicture_IsUntouched_AndEverythingIsOpaque()
+    {
+        const int W = 400, H = 300, hw = 400, hh = 129;
+        var hero = Hero(hw, hh);
+        var o = GameIndex.Core.Services.HeroBackdrop.Compose(hero, hw, hh, W, H, 18, 13, 11);
+        for (var y = 0; y < (int)(hh * 0.8); y++) for (var x = 0; x < W; x++) for (var c = 0; c < 3; c++)
+            Assert.Equal(hero[(y * hw + x) * 4 + c], o[(y * W + x) * 4 + c]);        // above the dissolve: exactly the original pixels (no crop, no flip, no change)
+        for (var i = 3; i < o.Length; i += 4) Assert.Equal(255, o[i]);
+    }
+
+    [Fact] public void NoSeamAtTheBottomEdgeOfThePicture()
+    {
+        const int W = 400, H = 300, hw = 400, hh = 129;
+        var o = GameIndex.Core.Services.HeroBackdrop.Compose(Hero(hw, hh), hw, hh, W, H, 18, 13, 11);
+        // largest colour difference between two vertically adjacent rows around the picture's bottom edge, over all columns
+        var worst = 0;
+        for (var y = hh - 3; y <= hh + 6; y++) for (var x = 0; x < W; x++) for (var c = 0; c < 3; c++)       // from the first row that is entirely the mid colour (inside the dissolve the picture is still partly visible)
+            worst = Math.Max(worst, Math.Abs(o[(y * W + x) * 4 + c] - o[((y + 1) * W + x) * 4 + c]));
+        Assert.True(worst <= 3, $"largest step between adjacent rows at the seam was {worst}");
+    }
+
+    [Fact] public void TheExtensionIsNotACopyOfThePicture()
+    {
+        const int W = 400, H = 300, hw = 400, hh = 129;
+        var hero = Hero(hw, hh);
+        var o = GameIndex.Core.Services.HeroBackdrop.Compose(hero, hw, hh, W, H, 18, 13, 11);
+        long mirrorDiff = 0, n = 0;                                                  // not mirrored: row hh+k must not equal row hh-1-k
+        for (var k = 8; k < 60; k++) for (var x = 0; x < W; x += 3) { mirrorDiff += Math.Abs(o[((hh + k) * W + x) * 4] - hero[((hh - 1 - k) * hw + x) * 4]); n++; }
+        Assert.True(mirrorDiff / (double)n > 5, "the extension must not reproduce the picture");
+    }
+
+    [Fact] public void NarrowPicture_LeavesTheSidesInTheBaseColour()
+    {
+        const int W = 400, H = 100, hw = 200, hh = 65;                               // a very short window: the picture shrinks, it is never cropped
+        var o = GameIndex.Core.Services.HeroBackdrop.Compose(Hero(hw, hh), hw, hh, W, H, 18, 13, 11);
+        Assert.Equal((18, 13, 11), ((int)o[0], (int)o[1], (int)o[2]));
+        Assert.Equal((18, 13, 11), ((int)o[(W - 1) * 4], (int)o[(W - 1) * 4 + 1], (int)o[(W - 1) * 4 + 2]));
+    }
+}
+
+
+public class StartupDatabaseTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "gi_start_" + Guid.NewGuid().ToString("N"));
+    public StartupDatabaseTests() => Directory.CreateDirectory(_dir);
+    public void Dispose() { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); try { Directory.Delete(_dir, true); } catch { } }
+    private Db Make() => new(Path.Combine(_dir, "d", "t.db"), Path.Combine(_dir, "bk"), _dir);
+
+    [Fact] public void Open_WaitsForTheBackgroundInitialization()
+    {
+        var db = Make();
+        var started = db.BeginInitialize();
+        using var c = db.Open();                          // may be called while the initialization is still running: it waits instead of failing
+        Assert.True(started.IsCompleted);
+        using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT COUNT(*) FROM games"; Assert.Equal(0L, cmd.ExecuteScalar());
+    }
+
+    [Fact] public async Task ManyThreadsOpeningDuringInitialization_AllSucceed()
+    {
+        var db = Make();
+        var tasks = Enumerable.Range(0, 8).Select(_ => Task.Run(() => { using var c = db.Open(); return c.State; })).ToArray();
+        db.BeginInitialize();
+        foreach (var s in await Task.WhenAll(tasks)) Assert.Equal(System.Data.ConnectionState.Open, s);
+    }
+
+    [Fact] public void CleanShutdownMarker_IsWrittenAndRemoved()
+    {
+        var db = Make(); db.Initialize();
+        var marker = Path.Combine(_dir, "d", ".running");
+        Assert.True(File.Exists(marker));                 // while a session is open
+        db.MarkCleanShutdown();
+        Assert.False(File.Exists(marker));                // a normal exit leaves nothing behind
+    }
+
+    [Fact] public void CrashedSession_IsVerifiedBeforeUse_AndAGarbageFileIsRecoveredFromBackup()
+    {
+        var db = Make(); db.Initialize();
+        db.Backup(Path.Combine(_dir, "bk"));                                            // a healthy backup exists
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        File.WriteAllText(Path.Combine(_dir, "d", "t.db"), "this is not a database");   // damaged file + the marker of a session that never ended
+        File.WriteAllText(Path.Combine(_dir, "d", ".running"), "x");
+        var again = Make(); again.Initialize();                                         // must verify, move the bad file aside and restore the backup
+        using var c = again.Open(); using var cmd = c.CreateCommand(); cmd.CommandText = "SELECT COUNT(*) FROM games"; Assert.Equal(0L, cmd.ExecuteScalar());
+        Assert.NotEmpty(Directory.GetFiles(Path.Combine(_dir, "d"), "*.corrupt-*"));
+    }
+}
+
+public class StartupTraceTests
+{
+    [Fact] public void OneLaunchIsOneBlock_EvenWhenFlushedRepeatedly()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "gi_trace_" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
+        try
+        {
+            StartupTrace.Begin(dir);
+            StartupTrace.Mark("first"); StartupTrace.FlushNow();
+            StartupTrace.Mark("second"); StartupTrace.FlushNow(); StartupTrace.FlushNow();
+            var text = File.ReadAllText(Path.Combine(dir, "startup.log"));
+            Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(text, "=== session ").Count);    // the old log repeated the whole launch under a second heading
+            Assert.Contains("first", text); Assert.Contains("second", text);
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    [Fact] public void Times_AreMonotonic_AndSinceProcessStart()
+    {
+        var a = StartupTrace.SinceProcessStartMs(); Thread.Sleep(15); var b = StartupTrace.SinceProcessStartMs();
+        Assert.True(b - a >= 10 && b > 0);
+    }
+}

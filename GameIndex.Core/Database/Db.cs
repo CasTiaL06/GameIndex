@@ -14,7 +14,14 @@ public sealed partial class Db
         _cs = new SqliteConnectionStringBuilder { DataSource = file, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = true }.ToString();
     }
 
+    /// <summary>Every caller waits here until the database is ready, so initialization can run in the background without any call site having to know about it.</summary>
     public SqliteConnection Open()
+    {
+        WaitReady();
+        return OpenCore();
+    }
+
+    private SqliteConnection OpenCore()
     {
         var c = new SqliteConnection(_cs);
         c.Open();
@@ -90,21 +97,123 @@ public sealed partial class Db
         "ALTER TABLE games ADD COLUMN ach_error TEXT;"
     ];
 
-    public void Initialize()
+    // ---------- initialization (can run on a pool thread; Open() waits for it) ----------
+    private readonly ManualResetEventSlim _ready = new(false);
+    private readonly object _initGate = new();
+    private Task? _initTask;
+    private int _initThread;
+    private Exception? _initError;
+
+    private string DataDir => Path.GetDirectoryName(_file)!;
+    private string RunningMarker => Path.Combine(DataDir, ".running");                // exists while a session is open; still there on the next start = the last session did not end cleanly
+    private string CheckedMarker => Path.Combine(DataDir, ".integrity-checked");      // its timestamp = last successful integrity check
+    private string RecoverMarker => Path.Combine(DataDir, ".needs-recovery");         // written when the scheduled check found a problem: the next start verifies and recovers before use
+
+    /// <summary>Raised (on a pool thread) when the scheduled integrity check finds a problem. Recovery happens on the next start.</summary>
+    public event Action<string>? IntegrityProblem;
+
+    /// <summary>Starts the initialization once, on a pool thread. Safe to call repeatedly.</summary>
+    public Task BeginInitialize()
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-        Directory.CreateDirectory(_backupDir);
-        if (File.Exists(_file) && !IsHealthy(_file))
-        {
-            Log.Error("Database failed integrity check; attempting recovery");
-            SqliteConnection.ClearAllPools();
-            var bad = _file + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss");
-            File.Move(_file, bad, true);
-            var newest = new DirectoryInfo(_backupDir).GetFiles("*.db").OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault(f => IsHealthy(f.FullName));
-            if (newest is not null) { File.Copy(newest.FullName, _file, true); Log.Warn($"Restored database from backup {newest.Name}"); }
-        }
-        Migrate();
+        lock (_initGate) return _initTask ??= Task.Run(InitializeCore);
     }
+
+    /// <summary>Synchronous variant (tests, tools): same work, the caller waits.</summary>
+    public void Initialize() => BeginInitialize().GetAwaiter().GetResult();
+
+    /// <summary>Loads the SQLite provider and its native library (the first connection of the process pays for it) - callable long before the database path is known.</summary>
+    public static void WarmUp()
+    {
+        using var c = new SqliteConnection("Data Source=:memory:");
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT 1";
+        cmd.ExecuteScalar();
+    }
+
+    private void WaitReady()
+    {
+        if (!_ready.IsSet)
+        {
+            if (Environment.CurrentManagedThreadId == _initThread) return;       // the initializer itself
+            BeginInitialize();                                                   // callers that never started it (tests)
+            _ready.Wait();
+        }
+        if (_initError is not null) throw new InvalidOperationException("The database could not be initialized.", _initError);
+    }
+
+    private void InitializeCore()
+    {
+        _initThread = Environment.CurrentManagedThreadId;
+        var verified = false;
+        try
+        {
+            StartupTrace.Mark("database: initialization started");
+            Directory.CreateDirectory(DataDir);
+            Directory.CreateDirectory(_backupDir);
+            var existed = File.Exists(_file);
+            // The only realistic way a SQLite file gets damaged is a session that ends abnormally (crash, power loss, kill). If the last one did, verify BEFORE use, exactly as before.
+            if (existed && (File.Exists(RunningMarker) || File.Exists(RecoverMarker)))
+            {
+                var healthy = StartupTrace.Measure("database: integrity check (the previous session did not end cleanly)", () => IsHealthy(_file));
+                if (!healthy) Recover();
+                else { TryDelete(RecoverMarker); verified = true; }
+            }
+            StartupTrace.Measure("database: SQLite provider + native library", WarmUp);
+            try { StartupTrace.Measure("database: schema + migrations", Migrate); }
+            catch (SqliteException ex) when (existed)                              // not a database / damaged beyond opening: same recovery as the integrity check
+            {
+                Log.Error("Database could not be opened (" + ex.Message + "); attempting recovery");
+                Recover();
+                Migrate();
+            }
+            File.WriteAllText(RunningMarker, DateTime.UtcNow.ToString("O"));
+            if (verified || !existed) TryWrite(CheckedMarker);
+            StartupTrace.Mark("database: ready");
+        }
+        catch (Exception ex) { _initError = ex; throw; }
+        finally { _ready.Set(); }
+        ScheduleIntegrityCheck();
+    }
+
+    private void Recover()
+    {
+        Log.Error("Database failed integrity check; attempting recovery");
+        SqliteConnection.ClearAllPools();
+        var bad = _file + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+        File.Move(_file, bad, true);
+        var newest = new DirectoryInfo(_backupDir).GetFiles("*.db").OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault(f => IsHealthy(f.FullName));
+        if (newest is not null) { File.Copy(newest.FullName, _file, true); Log.Warn($"Restored database from backup {newest.Name}"); }
+        TryDelete(RecoverMarker);
+    }
+
+    /// <summary>
+    /// The full integrity check no longer sits in front of the window. It still runs - after a crash before use (above), otherwise at most once a week, 20 seconds after
+    /// startup in the background. A problem found there is reported and repaired (restore from the newest healthy backup) at the next start.
+    /// </summary>
+    private void ScheduleIntegrityCheck()
+    {
+        try
+        {
+            var last = File.Exists(CheckedMarker) ? File.GetLastWriteTimeUtc(CheckedMarker) : DateTime.MinValue;
+            if (DateTime.UtcNow - last < TimeSpan.FromDays(7)) return;
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(20));
+                if (StartupTrace.Measure("database: scheduled integrity check (background)", () => IsHealthy(_file))) { TryWrite(CheckedMarker); return; }
+                TryWrite(RecoverMarker);
+                Log.Error("Scheduled integrity check failed; recovery will run at the next start");
+                IntegrityProblem?.Invoke("The database has a problem. It will be repaired from the newest backup the next time GameIndex starts.");
+            });
+        }
+        catch (Exception ex) { Log.Warn("Could not schedule the integrity check: " + ex.Message); }
+    }
+
+    /// <summary>Called on a normal exit: the next start then knows the last session ended cleanly.</summary>
+    public void MarkCleanShutdown() => TryDelete(RunningMarker);
+
+    private static void TryDelete(string file) { try { File.Delete(file); } catch { } }
+    private static void TryWrite(string file) { try { File.WriteAllText(file, DateTime.UtcNow.ToString("O")); } catch { } }
 
     private static bool IsHealthy(string file)
     {

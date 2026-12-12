@@ -21,6 +21,8 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>false</PublishSingleFile>
     <PublishReadyToRun>false</PublishReadyToRun>
+    <!-- Measured: ReadyToRun re-compiled 137 files (143 MB incl. Microsoft.Windows.SDK.NET.dll 53 MB) and removed their Microsoft signatures; the second launch had only 0.1 s of runtime start, so JIT never was the bottleneck. -->
+    <TieredPGO>false</TieredPGO>
     <DefaultLanguage>en-US</DefaultLanguage>
     <NoWarn>$(NoWarn);MVVMTK0045;CS8618</NoWarn>
   </PropertyGroup>

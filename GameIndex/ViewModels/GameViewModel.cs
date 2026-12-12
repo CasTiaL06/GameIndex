@@ -55,6 +55,9 @@ public sealed partial class GameViewModel : ObservableObject
     public static int HeroDecodeWidth { get; set; } = 1920;
     public ImageSource? BackgroundImage => Load(Model.BackgroundPath, ref _bgPath, ref _bg, HeroDecodeWidth, physical: true);
 
+    /// <summary>The game has its own wide art on disk. (Checking this does not decode anything.)</summary>
+    public bool HasHero => !string.IsNullOrEmpty(Model.BackgroundPath) && File.Exists(Model.BackgroundPath);
+
     /// <summary>The separate logo layer that belongs on the hero image, and where Steam pins it.</summary>
     public ImageSource? LogoImage => Load(Model.LogoPath, ref _logoPath, ref _logo, 1280);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, LogoPosition> Placements = new();

@@ -41,7 +41,10 @@ public sealed partial class MainWindow : Window
     private DateTime _typeAt = DateTime.MinValue;
     private FloatingIcon? _floating;
     private GlobalHotkey _hotkey = null!;
-    private string? _hotkeyRegistered;
+    private string? _hotkeyRegistered, _hotkeyWarning;
+    private int _hotkeyAttempts;
+    private long _lastToggleTick;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _hotkeyRetry;
     private Windows.Graphics.RectInt32 _normal;
     private bool _animating, _startHidden;
     private string _lastDefaultView = "", _lastArtFit = "";
@@ -59,6 +62,9 @@ public sealed partial class MainWindow : Window
         _h = host;
         _pendingCommand = initialCommand;
         ViewModel = new MainViewModel(host, Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());   // must exist before InitializeComponent (x:Bind)
+        // The last view the user picked is the one the window opens with: set BEFORE the XAML is built, so Carousel is never shown first and switched afterwards.
+        // (Before, this setting was only applied when it CHANGED, which never happens at startup - so every start began in Carousel.)
+        ViewModel.ViewMode = Enum.TryParse<ViewMode>(host.Settings.Current.DefaultLibraryView, out var savedView) && Enum.IsDefined(savedView) ? savedView : ViewMode.Carousel;
         InitializeComponent();
 
         StartupTrace.Mark("MainWindow XAML loaded");
@@ -79,8 +85,19 @@ public sealed partial class MainWindow : Window
         _tray.ToggleRequested += () => DispatcherQueue.TryEnqueue(ToggleMain);
         _tray.ToggleIconRequested += () => DispatcherQueue.TryEnqueue(() => { _h.Settings.Current.FloatingIconEnabled = !_h.Settings.Current.FloatingIconEnabled; _h.Settings.Save(); _settingsVmBacking?.Load(); ApplyShell(); });
         _hotkey = new GlobalHotkey(Platform.Hwnd(this));
-        _hotkey.Pressed += () => DispatcherQueue.TryEnqueue(ToggleMain);
+        _hotkey.Pressed += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            var now = Environment.TickCount64;
+            if (now - _lastToggleTick < 350) return;                      // a bounce or a second event of the same press must not show and hide the window again
+            _lastToggleTick = now;
+            ToggleMain();
+        });
         _defaultFallback = FallbackGradient.Fill;
+        GameCard.ContextMenuRequested += ShowGameMenu;                                // carousel and grid cards
+        LibraryList.RightTapped += OnListRightTapped;                                 // list rows
+        LibraryBanner.RightTapped += OnListRightTapped;                               // banner tiles
+        SearchBox.GotFocus += (_, _) => SearchIcon.Foreground = (Brush)Application.Current.Resources["AccentBrush"];
+        SearchBox.LostFocus += (_, _) => SearchIcon.Foreground = (Brush)Application.Current.Resources["TextSecondaryBrush"];
         BackgroundHost.SizeChanged += (_, _) => { LayoutHero(); DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, LayoutHero); QueueBackgroundRefresh(); };   // re-fit on resize (and once more after the layout pass)
         Sidebar.SizeChanged += (_, _) => LayoutHero();
         InfoPanel.SizeChanged += (_, _) => LayoutHero();
@@ -266,20 +283,94 @@ public sealed partial class MainWindow : Window
     private void ShowFromTray() => DispatcherQueue.TryEnqueue(() => ShowMain(true));
 
     // ---------- show / hide with animation, hotkey, floating icon ----------
+    // ---------- right-click menu on a game (all four views) ----------
+    private void OnListRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        for (var el = e.OriginalSource as DependencyObject; el is not null; el = VisualTreeHelper.GetParent(el))
+            if (el is FrameworkElement { DataContext: GameViewModel game } fe) { ShowGameMenu(game, fe, e.GetPosition(fe)); e.Handled = true; return; }
+    }
+
+    /// <summary>The same actions as the buttons and the three-dot menu, on the game that was right-clicked (it is selected first, so every handler acts on exactly this game).</summary>
+    private void ShowGameMenu(GameViewModel game, FrameworkElement anchor, Windows.Foundation.Point position)
+    {
+        game.RequestSelect();
+        var m = new MenuFlyout { MenuFlyoutPresenterStyle = (Style)Application.Current.Resources["GlassMenuStyle"] };
+        MenuFlyoutItem Item(string text, string glyph, RoutedEventHandler click, bool enabled = true)
+        {
+            var i = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph }, IsEnabled = enabled };
+            i.Click += click;
+            return i;
+        }
+        var folder = game.Model.InstallDir;
+        m.Items.Add(Item(Loc.T("Play"), "\uE768", Play_Click));
+        m.Items.Add(Item(Loc.T("Game Details"), "\uE946", Details_Click));
+        m.Items.Add(Item(Loc.T("Achievements"), "\uE734", Achievements_Click));
+        m.Items.Add(Item(Loc.T("Installed DLCs"), "\uE7B8", Dlc_Click));
+        m.Items.Add(new MenuFlyoutSeparator());
+        m.Items.Add(Item(Loc.T("Open Installation Folder"), "\uE838", OpenFolder_Click, !string.IsNullOrEmpty(folder) && Directory.Exists(folder)));
+        m.Items.Add(Item(game.FavoriteLabel, game.IsFavorite ? "\uEB52" : "\uEB51", Favorite_Click));
+        m.Items.Add(Item(Loc.T("Refresh Information"), "\uE72C", Refresh_Click, !game.IsManual));
+        m.Items.Add(Item(Loc.T("Edit Game"), "\uE70F", Edit_Click));
+        m.Items.Add(new MenuFlyoutSeparator());
+        m.Items.Add(Item(Loc.T("Remove from Library"), "\uE74D", Remove_Click));
+        m.ShowAt(anchor, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = position });
+    }
+
+    private void ApplyHotkey(GameIndex.Core.Settings.AppSettings s)
+    {
+        var wanted = s.HotkeyEnabled ? s.Hotkey : null;
+        if (wanted is null) { _hotkey.Unregister(); _hotkeyRegistered = null; StopHotkeyRetry(); ClearHotkeyWarning(); return; }
+        if (wanted == _hotkeyRegistered) return;
+        TryRegisterHotkey(wanted, fresh: true);
+    }
+
+    private void TryRegisterHotkey(string wanted, bool fresh)
+    {
+        if (fresh) { _hotkeyAttempts = 0; ClearHotkeyWarning(); }
+        _hotkey.Unregister(); _hotkeyRegistered = null;
+        if (_hotkey.Register(wanted)) { _hotkeyRegistered = wanted; StopHotkeyRetry(); ClearHotkeyWarning(); return; }
+        _hotkeyAttempts++;
+        // The first failure is very often just the previous GameIndex that is still closing. Say nothing yet and try again; report it only when it persists.
+        if (_hotkeyAttempts >= 2 && _hotkeyWarning is null)
+        {
+            _hotkeyWarning = _hotkey.LastError == 1409
+                ? Loc.F("Hotkey {0} is already used by another program.", wanted)
+                : Loc.F("Hotkey {0} could not be registered (Windows error {1}).", wanted, _hotkey.LastError);
+            ViewModel.StatusText = _hotkeyWarning;
+        }
+        _hotkeyRetry ??= CreateHotkeyRetryTimer();
+        _hotkeyRetry.Stop();
+        _hotkeyRetry.Interval = _hotkeyAttempts < 2 ? TimeSpan.FromMilliseconds(1200) : TimeSpan.FromSeconds(30);   // a real conflict is re-checked every 30 s, so the warning disappears when it is resolved
+        _hotkeyRetry.Start();
+    }
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer CreateHotkeyRetryTimer()
+    {
+        var t = DispatcherQueue.CreateTimer();
+        t.IsRepeating = false;
+        t.Tick += (_, _) =>
+        {
+            var s = _h.Settings.Current;
+            if (s.HotkeyEnabled && !string.IsNullOrEmpty(s.Hotkey) && s.Hotkey != _hotkeyRegistered) TryRegisterHotkey(s.Hotkey, fresh: false);
+        };
+        return t;
+    }
+
+    private void StopHotkeyRetry() => _hotkeyRetry?.Stop();
+
+    /// <summary>The warning is removed the moment it is no longer true (conflict gone, shortcut changed or switched off) - and only if it is still what the status line shows.</summary>
+    private void ClearHotkeyWarning()
+    {
+        if (_hotkeyWarning is null) return;
+        if (ViewModel.StatusText == _hotkeyWarning) ViewModel.StatusText = "";
+        _hotkeyWarning = null;
+    }
+
     private void ApplyShell()
     {
         var s = _h.Settings.Current;
 
-        var wanted = s.HotkeyEnabled ? s.Hotkey : null;
-        if (wanted != _hotkeyRegistered)
-        {
-            _hotkey.Unregister(); _hotkeyRegistered = null;
-            if (wanted is not null)
-            {
-                if (_hotkey.Register(wanted)) _hotkeyRegistered = wanted;
-                else ViewModel.StatusText = Loc.F("Hotkey {0} is already used by another program.", wanted);
-            }
-        }
+        ApplyHotkey(s);
 
         if (s.FloatingIconEnabled)
         {
@@ -421,6 +512,22 @@ public sealed partial class MainWindow : Window
 
     // ---------- background cross-fade ----------
     private string? _composedKey;                          // path|width|height of the background bitmap that is on screen
+    private readonly WriteableBitmap?[] _bitmapSlots = new WriteableBitmap?[3];
+
+    /// <summary>
+    /// A bitmap of the right size that no Image is showing right now - re-used for the next background instead of allocating a new 6 MB bitmap
+    /// (and waiting for the garbage collector to give the old one back) on every selection.
+    /// </summary>
+    private WriteableBitmap AcquireBitmap(int width, int height)
+    {
+        for (var i = 0; i < _bitmapSlots.Length; i++)
+            if (_bitmapSlots[i] is { } b && (b.PixelWidth != width || b.PixelHeight != height)) _bitmapSlots[i] = null;           // the window was resized: those are the wrong size now
+        foreach (var b in _bitmapSlots)
+            if (b is not null && !ReferenceEquals(b, _currentBg) && !ReferenceEquals(b, BgA.Source) && !ReferenceEquals(b, BgB.Source)) return b;
+        var created = new WriteableBitmap(width, height);
+        for (var i = 0; i < _bitmapSlots.Length; i++) if (_bitmapSlots[i] is null) { _bitmapSlots[i] = created; break; }
+        return created;
+    }
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _resizeTimer;
 
     private (int Width, int Height) BackgroundPixels()
@@ -456,12 +563,19 @@ public sealed partial class MainWindow : Window
             var key = $"{heroPath}|{pw}|{ph}";
             if (key == _composedKey) return;
             sameGame = _composedKey?.StartsWith(heroPath + "|", StringComparison.Ordinal) == true;
-            var composed = await HeroComposer.ComposeAsync(heroPath, pw, ph);
-            if (token != _bgToken) return;
+            if (_composedKey is not null && !sameGame)
+            {
+                await Task.Delay(90);                         // scrolling quickly through games: only the game the selection settles on is built (CPU, memory, no wasted decodes)
+                if (token != _bgToken) return;
+            }
+            var composed = await HeroComposer.ComposeAsync(heroPath, pw, ph, () => token != _bgToken);
+            if (token != _bgToken) { composed?.Release(); return; }
             if (composed is not null)
             {
-                var wb = new WriteableBitmap(composed.Width, composed.Height);
-                using (var stream = wb.PixelBuffer.AsStream()) stream.Write(composed.Bgra, 0, composed.Bgra.Length);
+                var wb = AcquireBitmap(composed.Width, composed.Height);
+                using (var stream = wb.PixelBuffer.AsStream()) stream.Write(composed.Bgra, 0, composed.ByteCount);
+                wb.Invalidate();
+                composed.Release();
                 src = wb; _heroAspect = composed.Aspect; _composedKey = key;
             }
             else { src = sel!.BackgroundImage; fitTop = true; _heroAspect = 1240.0 / 3840.0; _composedKey = null; }   // could not compose: show the picture itself, fitted to the width
@@ -669,19 +783,12 @@ public sealed partial class MainWindow : Window
         LayoutHero();
     }
 
-    /// <summary>
-    /// The soft shade starts inside the picture and deepens downwards (a smooth overlay, no edge); the logo goes into the safe area between navigation, carousel and title.
-    /// </summary>
+    /// <summary>The background itself needs no layout work (it is one bitmap of the window's size); only the logo is placed.</summary>
     private void LayoutHero()
     {
         double w = BackgroundHost.ActualWidth, hostH = BackgroundHost.ActualHeight;
-        if (_heroAspect <= 0 || w <= 0 || hostH <= 0) { ExtShade.Visibility = Visibility.Collapsed; BgLogo.Visibility = Visibility.Collapsed; return; }
-        var scale = Math.Min(1.0, hostH / (w * _heroAspect));            // only a very short window shrinks the whole picture (still never cropped)
-        double heroW = w * scale, heroH = w * _heroAspect * scale, left = (w - heroW) / 2;
-        var shadeTop = heroH * 0.62;
-        ExtShade.Margin = new Thickness(left, shadeTop, 0, 0); ExtShade.Width = heroW; ExtShade.Height = Math.Max(0, hostH - shadeTop);
-        ExtShade.Visibility = Visibility.Visible;
-        LayoutLogo(w, hostH, heroW);
+        if (_heroAspect <= 0 || w <= 0 || hostH <= 0) { BgLogo.Visibility = Visibility.Collapsed; return; }
+        LayoutLogo(w, hostH, w);
     }
 
     /// <summary>
@@ -846,6 +953,9 @@ public sealed partial class MainWindow : Window
         var i = sender.Items.IndexOf(sender.SelectedItem);
         if (i < 0) return;
         ViewModel.ViewMode = (ViewMode)i;
+        var name = ViewModel.ViewMode.ToString();                    // remembered for the next start (same setting as "Default library view")
+        var settings = _h.Settings.Current;
+        if (settings.DefaultLibraryView != name) { settings.DefaultLibraryView = name; _lastDefaultView = name; _h.Settings.Save(); }
         DispatcherQueue.TryEnqueue(CenterSelected);
     }
     private void LibraryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -932,7 +1042,7 @@ public sealed partial class MainWindow : Window
         _typeAt = now;
         _typeBuf += c;
         if (!ViewModel.JumpToPrefix(_typeBuf) && _typeBuf.Length > 1) { _typeBuf = c.ToString(); ViewModel.JumpToPrefix(_typeBuf); }
-        ViewModel.StatusText = _typeBuf;
+        // (the typed letters are not shown anywhere: the status line is for messages, not for echoing the keyboard)
     }
 
     // ---------- quick switcher ----------

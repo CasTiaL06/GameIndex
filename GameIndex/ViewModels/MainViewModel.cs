@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using GameIndex.Core;
+using GameIndex.Core.Launching;
 using GameIndex.Core.Models;
 using GameIndex.Core.Services;
 using GameIndex.Services;
@@ -36,7 +37,11 @@ public sealed partial class NavItem : ObservableObject
 
 public sealed partial class MainViewModel : ObservableObject
 {
-    private const string AllPlatforms = "All platforms", AllCategories = "All categories";
+    // The filters' "all" entries are shown in the selected language; the English text is the key (so "All platforms" typed in either language means "no filter").
+    private const string AllPlatformsKey = "All platforms", AllCategoriesKey = "All categories";
+    private static string AllPlatforms => Loc.T(AllPlatformsKey);
+    private static string AllCategories => Loc.T(AllCategoriesKey);
+    private static bool IsAll(string value, string key) => value == key || value == Loc.T(key);
     private readonly AppHost _h;
     private readonly DispatcherQueue _dq;
     private readonly Dictionary<long, GameViewModel> _vms = new();
@@ -135,6 +140,17 @@ public sealed partial class MainViewModel : ObservableObject
         target.Clear(); foreach (var i in list) target.Add(i);
     }
 
+    /// <summary>One recognisable Segoe Fluent glyph per platform (they were all the same monitor). Platforms without a dedicated glyph keep the generic monitor.</summary>
+    public static string PlatformGlyph(string platformId) => platformId switch
+    {
+        PlatformIds.Steam => "\uE774",     // globe: the online hub
+        PlatformIds.Epic => "\uE719",      // shop
+        PlatformIds.Gog => "\uE8F1",       // library
+        PlatformIds.Xbox => "\uE990",      // console
+        PlatformIds.Riot => "\uE716",      // people: team games
+        _ => "\uE7F4",                     // generic: desktop / standalone
+    };
+
     private void RebuildNav(List<Game> games, List<string> cats)
     {
         NavItems.Clear();
@@ -142,7 +158,7 @@ public sealed partial class MainViewModel : ObservableObject
         A("home", "\uE80F", "Home"); A("all", "\uE7FC", "All Games"); A("installed", "\uE73E", "Installed Games"); A("favorites", "\uE734", "Favorites");
         A("recent", "\uE81C", "Recently Played"); A("mostplayed", "\uE9D2", "Most Played"); A("added", "\uE710", "Recently Added");
         var plats = games.GroupBy(g => g.PlatformId).Select(x => (Id: x.Key, Name: x.First().PlatformName)).OrderBy(x => x.Name).ToList();
-        if (plats.Count > 0) { A("h1", "", "PLATFORMS", true); foreach (var p in plats) A("platform:" + p.Id, "\uE7F4", p.Name); }
+        if (plats.Count > 0) { A("h1", "", "PLATFORMS", true); foreach (var p in plats) A("platform:" + p.Id, PlatformGlyph(p.Id), p.Name); }
         if (cats.Count > 0) { A("h2", "", "CATEGORIES", true); foreach (var c in cats) A("category:" + c, "\uE8EC", c); }
     }
 
@@ -185,8 +201,8 @@ public sealed partial class MainViewModel : ObservableObject
             case var s when s.StartsWith("platform:"): q = q.Where(v => v.Model.PlatformId == s[9..]); break;
             case var s when s.StartsWith("category:"): q = q.Where(v => v.Category.Equals(s[9..], StringComparison.OrdinalIgnoreCase)); break;
         }
-        if (PlatformFilter != AllPlatforms) q = q.Where(v => v.PlatformName == PlatformFilter);
-        if (CategoryFilter != AllCategories) q = q.Where(v => v.Category.Equals(CategoryFilter, StringComparison.OrdinalIgnoreCase));
+        if (!IsAll(PlatformFilter, AllPlatformsKey)) q = q.Where(v => v.PlatformName == PlatformFilter);
+        if (!IsAll(CategoryFilter, AllCategoriesKey)) q = q.Where(v => v.Category.Equals(CategoryFilter, StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrWhiteSpace(SearchText)) q = q.Where(v => v.Title.Contains(SearchText.Trim(), StringComparison.CurrentCultureIgnoreCase));
         if (!ownOrder)
         {
@@ -257,23 +273,44 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     // ---------- actions ----------
+    private readonly Dictionary<long, long> _launchIssued = new();
+
+    /// <summary>
+    /// The click is answered at once ("Launching ..."); the actual launch (ShellExecute of a steam:// link, CreateProcess, UAC) runs on its own thread, so the window never waits for it.
+    /// A second click on the same game within 4 seconds does not start it twice. Timings go to the log: they separate GameIndex's own part from the platform's and the game's start-up.
+    /// </summary>
     public void Launch(GameViewModel? v = null)
     {
         v ??= Selected;
         if (v is null) return;
-        var r = _h.Launcher.Launch(v.Model);
-        StatusText = r.Message;
+        var id = v.Id; var now = Environment.TickCount64;
+        if (_launchIssued.TryGetValue(id, out var last) && now - last < 4000) { StatusText = Loc.F("{0} is already starting…", v.Title); return; }
+        _launchIssued[id] = now;
+        StatusText = Loc.F("Launching {0}…", v.Title);
+        var model = v.Model; var clicked = System.Diagnostics.Stopwatch.StartNew();
+        var thread = new Thread(() =>
+        {
+            var untilThread = clicked.ElapsedMilliseconds; var call = System.Diagnostics.Stopwatch.StartNew();
+            LaunchResult r;
+            try { r = _h.Launcher.Launch(model); }
+            catch (Exception ex) { r = new LaunchResult(false, $"Could not launch {model.Title}: {ex.Message}"); }
+            Log.Info($"Launch of '{model.Title}' ({model.PlatformId}): {untilThread} ms from the click until the launch thread ran, {call.ElapsedMilliseconds} ms inside the launch call (ShellExecute/CreateProcess), result {(r.Success ? "ok" : "failed")}. Everything after this belongs to the platform and the game.");
+            _dq.TryEnqueue(() => { StatusText = Loc.Message(r.Message); if (!r.Success) _launchIssued.Remove(id); });
+        }) { IsBackground = true, Name = "GameIndex launch" };
+        thread.SetApartmentState(ApartmentState.STA);                     // ShellExecute wants a single-threaded apartment
+        thread.Start();
     }
 
     public async Task ToggleFavoriteAsync(GameViewModel? v = null)
     {
         v ??= Selected; if (v is null) return;
-        await Task.Run(() => _h.Db.SetFavorite(v.Id, !v.IsFavorite));
-        await ReloadGameAsync(v.Id);
+        var favorite = !v.IsFavorite;
+        await Task.Run(() => _h.Db.SetFavorite(v.Id, favorite));
+        v.SetFavorite(favorite);                       // only the favorite state is updated: the game is not reloaded, nothing else is re-bound or re-laid-out
         if (Section == "favorites") ApplyFilters();
     }
 
-    public void OpenFolder(GameViewModel? v = null) { v ??= Selected; if (v is not null) StatusText = _h.Launcher.OpenInstallFolder(v.Model).Message; }
+    public void OpenFolder(GameViewModel? v = null) { v ??= Selected; if (v is not null) StatusText = Loc.Message(_h.Launcher.OpenInstallFolder(v.Model).Message); }
 
     public async Task RemoveAsync(GameViewModel v)
     {

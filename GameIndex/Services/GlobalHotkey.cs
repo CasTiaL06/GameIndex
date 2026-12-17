@@ -12,7 +12,7 @@ internal sealed class GlobalHotkey : IDisposable
     [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(IntPtr h, SubclassProc p, UIntPtr id, UIntPtr data);
     [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(IntPtr h, SubclassProc p, UIntPtr id);
     [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr h, uint msg, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr h, int id, uint modifiers, uint vk);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr h, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr h, int id);
 
     private readonly IntPtr _hwnd;
@@ -20,6 +20,9 @@ internal sealed class GlobalHotkey : IDisposable
     private bool _hooked, _registered;
 
     public event Action? Pressed;
+
+    /// <summary>Windows error of the last failed registration (1409 = the combination is owned by another program).</summary>
+    public int LastError { get; private set; }
 
     public GlobalHotkey(IntPtr hwnd) { _hwnd = hwnd; _proc = WndProc; }
 
@@ -29,7 +32,8 @@ internal sealed class GlobalHotkey : IDisposable
         Unregister();
         if (!TryParse(combo, out var mods, out var vk)) return false;
         if (!_hooked) { SetWindowSubclass(_hwnd, _proc, (UIntPtr)2, UIntPtr.Zero); _hooked = true; }
-        _registered = RegisterHotKey(_hwnd, HotkeyId, mods | MOD_NOREPEAT, vk);
+        _registered = RegisterHotKey(_hwnd, HotkeyId, mods | MOD_NOREPEAT, vk);       // MOD_NOREPEAT: holding the keys down does not fire again and again
+        LastError = _registered ? 0 : Marshal.GetLastWin32Error();
         return _registered;
     }
 

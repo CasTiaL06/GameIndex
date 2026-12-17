@@ -37,19 +37,51 @@ jobs:
         run: >
           dotnet publish GameIndex/GameIndex.csproj -c Release -p:Platform=x64 -r win-x64
           --self-contained true -p:WindowsPackageType=None -p:WindowsAppSDKSelfContained=true
-          -p:PublishSingleFile=false -o publish/GameIndex
+          -p:PublishSingleFile=false -o publish/app
 
-      - name: Create portable layout and ZIP
+      - name: Build native launcher (GameIndex.exe in the package root)
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT (echo Visual Studio C++ build tools not found & exit /b 1)
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cd launcher
+          rc /nologo /fo launcher.res launcher.rc || exit /b 1
+          cl /nologo /O1 /MT /GS- /W3 /Fe:launcher.exe launcher.c launcher.res /link /SUBSYSTEM:WINDOWS user32.lib || exit /b 1
+
+      - name: Assemble portable package
         shell: pwsh
         run: |
-          $root = "publish/GameIndex"
-          foreach ($d in "Data/Backups","Assets/Covers","Assets/Backgrounds","Assets/Icons","Settings","Cache","Logs") {
-            New-Item -ItemType Directory -Force -Path "$root/$d" | Out-Null
-            New-Item -ItemType File -Force -Path "$root/$d/.keep" | Out-Null
-          }
-          Copy-Item README.md "$root/README.txt"
-          if (-not (Test-Path "$root/GameIndex.exe")) { throw "GameIndex.exe missing from publish output" }
-          Compress-Archive -Path "$root" -DestinationPath GameIndex-Portable-x64.zip -Force
+          # GameIndex-Portable-x64/  GameIndex.exe (launcher) + Runtime/ (application + dependencies) + Data/ (everything the user creates)
+          $pkg = "GameIndex-Portable-x64"
+          if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
+          New-Item -ItemType Directory -Force -Path "$pkg/Data" | Out-Null
+          Copy-Item -Recurse "publish/app" "$pkg/Runtime"
+          Get-ChildItem "$pkg/Runtime" -Recurse -Include *.pdb | Remove-Item -Force      # debug symbols are not needed to run
+          Copy-Item "launcher/launcher.exe" "$pkg/GameIndex.exe"
+          Copy-Item README.md "$pkg/Data/README.txt"
+          New-Item -ItemType File -Force -Path "$pkg/Data/.keep" | Out-Null
+
+      - name: Verify portable package
+        shell: pwsh
+        run: |
+          $pkg = "GameIndex-Portable-x64"
+          $top = (Get-ChildItem $pkg -Force | ForEach-Object Name | Sort-Object) -join ","
+          if ($top -ne "Data,GameIndex.exe,Runtime") { throw "Package root must contain exactly GameIndex.exe, Data and Runtime, but contains: $top" }
+          $required = @("GameIndex.exe","GameIndex.dll","GameIndex.Core.dll","GameIndex.runtimeconfig.json","GameIndex.deps.json","Microsoft.ui.xaml.dll","Microsoft.WindowsAppRuntime.dll","Assets/GameIndex.ico","Assets/Brand/logo.png")
+          foreach ($f in $required) { if (-not (Test-Path "$pkg/Runtime/$f")) { throw "Runtime/$f is missing from the package" } }
+          if (-not (Get-ChildItem "$pkg/Runtime" -Recurse -Filter e_sqlite3.dll)) { throw "e_sqlite3.dll (SQLite native library) is missing from the package" }
+          if (-not (Get-ChildItem "$pkg/Runtime/Assets/Sounds" -Filter *.wav)) { throw "startup sounds are missing" }
+          if (-not (Get-ChildItem "$pkg/Runtime/Assets/FloatingIcons" -Filter *_base.png)) { throw "floating icon styles are missing" }
+          if (Get-ChildItem $pkg -Recurse -Filter *.pdb) { throw "debug symbols must not ship" }
+          $launcher = Get-Item "$pkg/GameIndex.exe"
+          if ($launcher.Length -gt 300KB) { throw "the launcher should be tiny, but is $($launcher.Length) bytes" }
+          Write-Host "Package OK: root = $top; launcher $($launcher.Length) bytes; Runtime files: $((Get-ChildItem "$pkg/Runtime" -Recurse -File).Count)"
+
+      - name: Create ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "GameIndex-Portable-x64" -DestinationPath GameIndex-Portable-x64.zip -Force
           Get-Item GameIndex-Portable-x64.zip | Select-Object Name, Length
 
       - name: Upload artifact

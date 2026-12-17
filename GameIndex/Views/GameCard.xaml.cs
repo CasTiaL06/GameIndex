@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI;
 
 namespace GameIndex.Views;
@@ -20,6 +21,9 @@ public sealed partial class GameCard : UserControl
     public static readonly DependencyProperty AnimateDownProperty = DependencyProperty.Register(nameof(AnimateDown), typeof(bool), typeof(GameCard), new PropertyMetadata(true));
     public bool AnimateDown { get => (bool)GetValue(AnimateDownProperty); set => SetValue(AnimateDownProperty, value); }
 
+    /// <summary>Raised on a right click: the game of this card, the card itself and the pointer position inside it.</summary>
+    public static event Action<GameViewModel, FrameworkElement, Windows.Foundation.Point>? ContextMenuRequested;
+
     private const double SelectedOffsetY = 38, SelectedScale = 1.12;
     private Storyboard? _sb;
     private readonly PropertyChangedEventHandler _handler;
@@ -32,6 +36,7 @@ public sealed partial class GameCard : UserControl
         PointerExited += (_, _) => { if (Game?.IsSelected != true) Ring.Opacity = 0; };
         Tapped += (_, _) => Game?.RequestSelect();
         DoubleTapped += (_, _) => Game?.RequestLaunch();
+        RightTapped += (_, e) => { if (Game is { } g) { ContextMenuRequested?.Invoke(g, this, e.GetPosition(this)); e.Handled = true; } };
         Loaded += (_, _) => { if (Game is not null) { Game.PropertyChanged -= _handler; Game.PropertyChanged += _handler; Refresh(); Apply(false); } };
         Unloaded += (_, _) => { if (Game is not null) Game.PropertyChanged -= _handler; _sb?.Stop(); };
     }
@@ -78,9 +83,23 @@ public sealed partial class GameCard : UserControl
             CoverArt.Background = null;
             FallbackTitle.Text = g.Title; FallbackTitle.Visibility = Visibility.Visible;
             _ = TintFromIconAsync(g);
-            if (g.IconImage is { } icon) { IconImg.Source = icon; IconImg.Visibility = Visibility.Visible; Monogram.Visibility = Visibility.Collapsed; }
+            if (g.IconImage is { } icon) { IconImg.Source = icon; SizeIcon(icon as BitmapImage); IconImg.Visibility = Visibility.Visible; Monogram.Visibility = Visibility.Collapsed; }
             else { IconImg.Visibility = Visibility.Collapsed; Monogram.Text = g.Monogram; Monogram.Visibility = Visibility.Visible; }
         }
+    }
+
+    /// <summary>A small icon is shown at its own size (never enlarged beyond its native pixels, minimum 48), a large one fits the 100 px box: blurry, blown-up icons do not happen.</summary>
+    private void SizeIcon(BitmapImage? bitmap)
+    {
+        if (bitmap is null) return;
+        void Apply()
+        {
+            if (bitmap.PixelWidth <= 0) return;
+            var scale = XamlRoot?.RasterizationScale ?? 1.0;
+            IconImg.Width = IconImg.Height = Math.Clamp(Math.Max(bitmap.PixelWidth, bitmap.PixelHeight) / scale, 48, 100);
+        }
+        if (bitmap.PixelWidth > 0) Apply();
+        else { void Opened(object s, RoutedEventArgs e) { bitmap.ImageOpened -= Opened; Apply(); } bitmap.ImageOpened += Opened; }
     }
 
     /// <summary>Replaces the title-hash colour by the icon's own dominant colour so icon + card look like one piece.</summary>

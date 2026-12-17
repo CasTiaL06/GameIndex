@@ -29,6 +29,13 @@ public sealed partial class GameViewModel : ObservableObject
     public GameViewModel(Game g, Action<GameViewModel> select, Action<GameViewModel> launch) { Model = g; _select = select; _launch = launch; }
 
     public void Update(Game g) { Model = g; OnPropertyChanged(string.Empty); }
+
+    /// <summary>Changes the favorite state in place and notifies exactly the three properties that depend on it.</summary>
+    public void SetFavorite(bool favorite)
+    {
+        Model.IsFavorite = favorite;
+        OnPropertyChanged(nameof(IsFavorite)); OnPropertyChanged(nameof(FavoriteGlyph)); OnPropertyChanged(nameof(FavoriteLabel));
+    }
     public void RequestSelect() => _select(this);
     public void RequestLaunch() => _launch(this);
 

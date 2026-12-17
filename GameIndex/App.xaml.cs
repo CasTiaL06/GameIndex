@@ -42,6 +42,7 @@ public partial class App : Application
         var startHidden = Environment.GetCommandLineArgs().Contains("--minimized") || command.StartsWith("launch:");
         _window = new MainWindow(host, startHidden, initialCommand: command.StartsWith("launch:") || command == "scan" ? command : null);
         _window.Activate();                    // XAML only loads once the window is activated; a hidden start hides itself in Loaded
+        StartupTrace.Mark("window activated (until Root.Loaded the window shows no content yet: a dark/blank frame, if any, is in this interval)");
         InstanceBridge.StartServer(pipe, msg => _window.HandleCommand(msg));
         host.Db.IntegrityProblem += message => _window.DispatcherQueue.TryEnqueue(() => _window.ViewModel.StatusText = message);
     }

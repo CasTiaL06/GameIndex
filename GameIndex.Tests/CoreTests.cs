@@ -101,6 +101,50 @@ public class WatchListTests
     }
 }
 
+public class RunningGameDetectionTests
+{
+    private static WatchList Library() => WatchList.Build(new[]
+    {
+        new Game { Id = 10, PlatformId = "riot", ExternalId = "league_of_legends.live", InstallDir = @"C:\Riot Games\League of Legends", IsInstalled = true },
+        new Game { Id = 11, PlatformId = "riot", ExternalId = "valorant.live", InstallDir = @"C:\Riot Games\VALORANT\live", IsInstalled = true },
+        new Game { Id = 20, PlatformId = "steam", ExternalId = "730", InstallDir = @"D:\Steam\common\CS2", IsInstalled = true },
+    });
+
+    [Fact] public void LeagueLobby_IsNotPlayTime_ButTheGameIs()
+    {
+        var w = Library();
+        Assert.Null(w.Match(@"C:\Riot Games\League of Legends\LeagueClient.exe"));              // the client that stays open for hours
+        Assert.Null(w.Match(@"C:\Riot Games\League of Legends\LeagueClientUx.exe"));
+        Assert.Null(w.Match(@"C:\Riot Games\League of Legends\LeagueClientUxRender.exe"));
+        Assert.Null(w.Match(@"C:\Riot Games\League of Legends\LeagueCrashHandler64.exe"));
+        Assert.Equal(10, w.Match(@"C:\Riot Games\League of Legends\Game\League of Legends.exe"));
+    }
+
+    [Fact] public void ProtectedGameProcess_WithoutAPath_IsRecognisedByName()
+    {
+        var w = Library();
+        Assert.Equal(10, w.Match(null, "League of Legends"));
+        Assert.Equal(11, w.Match(null, "VALORANT-Win64-Shipping"));
+        Assert.Null(w.Match(null, "notepad"));
+        Assert.Null(w.Match(null, null));
+        Assert.Null(w.Match(null, "LeagueClientUx"));                                              // the lobby is never matched by name either
+    }
+
+    [Fact] public void RiotClientItself_IsNeverAGame()
+    {
+        var w = Library();
+        Assert.Null(w.Match(@"C:\Riot Games\Riot Client\RiotClientServices.exe"));              // not inside any game folder
+        Assert.Null(w.Match(@"C:\Riot Games\VALORANT\live\RiotClientCrashHandler.exe"));
+    }
+
+    [Fact] public void CrashReporters_AreIgnored_EverywhereElseNormalProcessesCount()
+    {
+        var w = Library();
+        Assert.Null(w.Match(@"D:\Steam\common\CS2\game\bin\UnityCrashHandler64.exe"));
+        Assert.Equal(20, w.Match(@"D:\Steam\common\CS2\game\bin\win64\cs2.exe"));
+    }
+}
+
 public class DbTests
 {
     [Fact] public void Sync_NeverOverwritesUserEdits_AndNeverTouchesManualGames()
@@ -216,7 +260,7 @@ public class PathTests
         {
             var p = new AppPaths(d);
             Assert.True(p.IsPortable);
-            foreach (var sub in new[] { "Data", @"Data\Backups", @"Assets\Covers", @"Assets\Backgrounds", @"Assets\Icons", "Settings", "Cache", "Logs" })
+            foreach (var sub in new[] { "Data", @"Data\Backups", @"Data\Assets\Covers", @"Data\Assets\Backgrounds", @"Data\Assets\Icons", @"Data\Settings", @"Data\Cache", @"Data\Logs" })      // the packaged layout keeps everything the user creates inside Data
                 Assert.True(Directory.Exists(Path.Combine(d, sub)), sub);
         }
         finally { Directory.Delete(d, true); }
@@ -406,60 +450,128 @@ public class RiotArtTests
 
 public class HeroBackdropTests
 {
-    private static byte[] Hero(int w, int h)
+    private static byte[] Picture(int w, int h, Func<int, int, (byte B, byte G, byte R)> pixel)
     {
-        var rng = new Random(7); var px = new byte[w * h * 4];
-        for (var y = 0; y < h; y++) for (var x = 0; x < w; x++)
-        {
-            var o = (y * w + x) * 4; var stripe = (x + y) % 40 < 8 ? 90 : 0;
-            px[o] = (byte)Math.Clamp(40 + x * 150 / w + stripe + rng.Next(-12, 12), 0, 255);
-            px[o + 1] = (byte)Math.Clamp(90 + y * 60 / h + rng.Next(-12, 12), 0, 255);
-            px[o + 2] = (byte)Math.Clamp(200 - x * 120 / w + rng.Next(-12, 12), 0, 255);
-            px[o + 3] = 255;
-        }
+        var px = new byte[w * h * 4];
+        for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) { var (b, g, r) = pixel(x, y); var o = (y * w + x) * 4; px[o] = b; px[o + 1] = g; px[o + 2] = r; px[o + 3] = 255; }
         return px;
     }
 
-    [Fact] public void TopOfThePicture_IsUntouched_AndEverythingIsOpaque()
+    [Theory]
+    [InlineData(3840, 1240, 1560, 940)]
+    [InlineData(3840, 1240, 1100, 700)]
+    [InlineData(3840, 1240, 3000, 800)]     // a window wider than the picture: the picture is scaled by width and cropped vertically
+    [InlineData(1215, 717, 1560, 940)]
+    public void CoverSize_CoversTheWindow_AndKeepsTheAspectRatio(int sw, int sh, int w, int h)
     {
-        const int W = 400, H = 300, hw = 400, hh = 129;
-        var hero = Hero(hw, hh);
-        var o = GameIndex.Core.Services.HeroBackdrop.Compose(hero, hw, hh, W, H, 18, 13, 11);
-        for (var y = 0; y < (int)(hh * 0.8); y++) for (var x = 0; x < W; x++) for (var c = 0; c < 3; c++)
-            Assert.Equal(hero[(y * hw + x) * 4 + c], o[(y * W + x) * 4 + c]);        // above the dissolve: exactly the original pixels (no crop, no flip, no change)
+        var (cw, ch) = GameIndex.Core.Services.HeroBackdrop.CoverSize(sw, sh, w, h);
+        Assert.True(cw >= w && ch >= h);
+        Assert.True(Math.Abs(cw / (double)ch - sw / (double)sh) < 0.01, "the picture must not be stretched");
+    }
+
+    [Fact] public void Crop_IsAnExactSectionOfThePicture_NoBlur_NoFade_NoChangeOfAnyPixel()
+    {
+        const int SW = 300, SH = 120, W = 160, H = 120, X0 = 97;
+        var src = Picture(SW, SH, (x, y) => ((byte)(x * 7 + y), (byte)(y * 3), (byte)(x ^ y)));
+        var o = GameIndex.Core.Services.HeroBackdrop.Crop(src, SW, SH, X0, 0, W, H);
+        for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) for (var c = 0; c < 3; c++)
+            Assert.Equal(src[(y * SW + X0 + x) * 4 + c], o[(y * W + x) * 4 + c]);        // every output pixel IS the source pixel (a blur or a gradient would change them)
         for (var i = 3; i < o.Length; i += 4) Assert.Equal(255, o[i]);
     }
 
-    [Fact] public void NoSeamAtTheBottomEdgeOfThePicture()
+    [Fact] public void Crop_NeverReadsOutsideThePicture()
     {
-        const int W = 400, H = 300, hw = 400, hh = 129;
-        var o = GameIndex.Core.Services.HeroBackdrop.Compose(Hero(hw, hh), hw, hh, W, H, 18, 13, 11);
-        // largest colour difference between two vertically adjacent rows around the picture's bottom edge, over all columns
-        var worst = 0;
-        for (var y = hh - 3; y <= hh + 6; y++) for (var x = 0; x < W; x++) for (var c = 0; c < 3; c++)       // from the first row that is entirely the mid colour (inside the dissolve the picture is still partly visible)
-            worst = Math.Max(worst, Math.Abs(o[(y * W + x) * 4 + c] - o[((y + 1) * W + x) * 4 + c]));
-        Assert.True(worst <= 3, $"largest step between adjacent rows at the seam was {worst}");
+        const int SW = 100, SH = 60;
+        var src = Picture(SW, SH, (x, y) => (1, 2, 3));
+        var o = GameIndex.Core.Services.HeroBackdrop.Crop(src, SW, SH, 500, 500, 80, 60);   // an offset far out of range is clamped
+        Assert.Equal(80 * 60 * 4, o.Length);
     }
 
-    [Fact] public void TheExtensionIsNotACopyOfThePicture()
+    [Fact] public void FocalCrop_FollowsTheDetail_NotTheCentre()
     {
-        const int W = 400, H = 300, hw = 400, hh = 129;
-        var hero = Hero(hw, hh);
-        var o = GameIndex.Core.Services.HeroBackdrop.Compose(hero, hw, hh, W, H, 18, 13, 11);
-        long mirrorDiff = 0, n = 0;                                                  // not mirrored: row hh+k must not equal row hh-1-k
-        for (var k = 8; k < 60; k++) for (var x = 0; x < W; x += 3) { mirrorDiff += Math.Abs(o[((hh + k) * W + x) * 4] - hero[((hh - 1 - k) * hw + x) * 4]); n++; }
-        Assert.True(mirrorDiff / (double)n > 5, "the extension must not reproduce the picture");
+        const int SW = 600, SH = 100, W = 200, H = 100;
+        // flat grey on the left 70 %, busy and colourful on the right 30 % (a character at the edge of the picture)
+        var src = Picture(SW, SH, (x, y) => x < 420 ? ((byte)90, (byte)90, (byte)90) : ((byte)((x * 31 + y * 17) % 256), (byte)((x * 7) % 256), (byte)((y * 13 + x) % 256)));
+        var (x0, _) = GameIndex.Core.Services.HeroBackdrop.FocalCrop(src, SW, SH, W, H);
+        Assert.True(x0 >= 330 && x0 <= SW - W, $"the window must sit on the detailed right side, but starts at {x0}");
     }
 
-    [Fact] public void NarrowPicture_LeavesTheSidesInTheBaseColour()
+    [Fact] public void FocalCrop_OfEvenlyBusyPicture_StaysNearTheCentre_AndIsDeterministic()
     {
-        const int W = 400, H = 100, hw = 200, hh = 65;                               // a very short window: the picture shrinks, it is never cropped
-        var o = GameIndex.Core.Services.HeroBackdrop.Compose(Hero(hw, hh), hw, hh, W, H, 18, 13, 11);
-        Assert.Equal((18, 13, 11), ((int)o[0], (int)o[1], (int)o[2]));
-        Assert.Equal((18, 13, 11), ((int)o[(W - 1) * 4], (int)o[(W - 1) * 4 + 1], (int)o[(W - 1) * 4 + 2]));
+        const int SW = 600, SH = 100, W = 200, H = 100;
+        var src = Picture(SW, SH, (x, y) => ((byte)((x * 31 + y * 17) % 256), (byte)((x * 7 + y) % 256), (byte)((y * 13 + x * 3) % 256)));
+        var a = GameIndex.Core.Services.HeroBackdrop.FocalCrop(src, SW, SH, W, H); var b = GameIndex.Core.Services.HeroBackdrop.FocalCrop(src, SW, SH, W, H);
+        Assert.Equal(a, b);
+        Assert.InRange(a.X, 120, 280);                       // the offset range is 0..400, the middle is 200
+    }
+
+    [Fact] public void FocalCrop_WhenThePictureAlreadyFits_ReturnsTheOrigin()
+    {
+        var src = Picture(200, 100, (x, y) => (1, 2, 3));
+        Assert.Equal((0, 0), GameIndex.Core.Services.HeroBackdrop.FocalCrop(src, 200, 100, 200, 100));
     }
 }
 
+public class SettingsDefaultsMigrationTests
+{
+    [Fact] public void OldDefaults_AreMoved_ToSharpDefaults_Once()
+    {
+        var s = new GameIndex.Core.Settings.AppSettings { BackgroundDimPercent = 35, MaterialVisibility = 25, SettingsVersion = 0 };
+        GameIndex.Core.Settings.SettingsService.MigrateDefaults(s);
+        Assert.Equal((10, 0, 2), (s.BackgroundDimPercent, s.MaterialVisibility, s.SettingsVersion));
+        s.BackgroundDimPercent = 35;                         // the user sets it again on purpose afterwards: version 2 must leave it alone
+        GameIndex.Core.Settings.SettingsService.MigrateDefaults(s);
+        Assert.Equal(35, s.BackgroundDimPercent);
+    }
+
+    [Fact] public void ValuesTheUserChose_AreNeverTouched()
+    {
+        var s = new GameIndex.Core.Settings.AppSettings { BackgroundDimPercent = 50, MaterialVisibility = 40, SettingsVersion = 0 };
+        GameIndex.Core.Settings.SettingsService.MigrateDefaults(s);
+        Assert.Equal((50, 40), (s.BackgroundDimPercent, s.MaterialVisibility));
+    }
+}
+
+public class PortableLayoutTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "gi_portable_" + Guid.NewGuid().ToString("N"));
+    public PortableLayoutTests() => Directory.CreateDirectory(_root);
+    public void Dispose() { try { Directory.Delete(_root, true); } catch { } }
+
+    [Fact] public void RootIsTheParentOfRuntime_InThePackagedLayout()
+    {
+        Assert.Equal(@"D:\Games\GameIndex-Portable-x64", GameIndex.Core.AppPaths.ResolveRoot(@"D:\Games\GameIndex-Portable-x64\Runtime\"));
+        Assert.Equal(@"D:\Games\GameIndex-Portable-x64", GameIndex.Core.AppPaths.ResolveRoot(@"D:\Games\GameIndex-Portable-x64\runtime"));
+        Assert.Equal(@"D:\Dev\GameIndex\bin", GameIndex.Core.AppPaths.ResolveRoot(@"D:\Dev\GameIndex\bin"));          // any other folder: the folder itself
+    }
+
+    [Fact] public void EverythingTheUserCreatesLivesInsideData()
+    {
+        var p = new GameIndex.Core.AppPaths(_root);
+        foreach (var dir in new[] { p.BackupsDir, p.CoversDir, p.BackgroundsDir, p.IconsDir, p.CustomIconsDir, p.SettingsDir, p.CacheDir, p.LogsDir, p.DatabaseFile, p.SettingsFile })
+            Assert.StartsWith(Path.Combine(_root, "Data") + Path.DirectorySeparatorChar, dir);
+        Assert.Equal(new[] { "Data" }, Directory.GetDirectories(_root).Select(Path.GetFileName).ToArray());     // nothing else is created next to it
+    }
+
+    [Fact] public void LegacyFolders_AreMovedIntoData_WithoutLosingOrOverwritingAnything()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "Settings")); File.WriteAllText(Path.Combine(_root, "Settings", "settings.json"), "{\"Language\":\"tr\"}");
+        Directory.CreateDirectory(Path.Combine(_root, "Assets", "Covers")); File.WriteAllText(Path.Combine(_root, "Assets", "Covers", "a.jpg"), "old-a");
+        Directory.CreateDirectory(Path.Combine(_root, "Assets", "Covers")); File.WriteAllText(Path.Combine(_root, "Assets", "Covers", "b.jpg"), "old-b");
+        Directory.CreateDirectory(Path.Combine(_root, "Data", "Assets", "Covers")); File.WriteAllText(Path.Combine(_root, "Data", "Assets", "Covers", "b.jpg"), "new-b");   // already there: wins
+        Directory.CreateDirectory(Path.Combine(_root, "Assets", "Sounds")); File.WriteAllText(Path.Combine(_root, "Assets", "Sounds", "x.wav"), "shipped");               // not user data: untouched
+
+        var moved = GameIndex.Core.AppPaths.MigrateLegacyLayout(_root);
+
+        Assert.NotEmpty(moved);
+        Assert.Equal("{\"Language\":\"tr\"}", File.ReadAllText(Path.Combine(_root, "Data", "Settings", "settings.json")));
+        Assert.Equal("old-a", File.ReadAllText(Path.Combine(_root, "Data", "Assets", "Covers", "a.jpg")));
+        Assert.Equal("new-b", File.ReadAllText(Path.Combine(_root, "Data", "Assets", "Covers", "b.jpg")));        // never overwritten
+        Assert.True(File.Exists(Path.Combine(_root, "Assets", "Covers", "b.jpg")));                               // and the old copy is not deleted either
+        Assert.False(Directory.Exists(Path.Combine(_root, "Settings")));
+        Assert.True(File.Exists(Path.Combine(_root, "Assets", "Sounds", "x.wav")));
+    }
+}
 
 public class StartupDatabaseTests : IDisposable
 {

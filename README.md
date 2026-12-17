@@ -254,3 +254,17 @@ Measured on a real machine (`Logs\startup.log`): first launch ~30 s, second ~0.4
 `Db` announces readiness through ONE `TaskCompletionSource`: `Open()` waits for it and `BeginInitialize()` returns it. Before, `Open()` was released by a separate event that fired a moment before the
 `BeginInitialize()` task completed (the task still ran `ScheduleIntegrityCheck()`), so "Open() returned" did not imply "the task is completed". New tests: the contract on 40 independent databases,
 and failure propagation (no hang, every caller gets the same error).
+
+## Round 11 (manual test findings)
+* **Background**: the hero covers the window, sharp. No blur, gradient, shade or extension layer exists any more; every pixel is a pixel of the picture scaled by the codec (Fant). The visible part is chosen around the picture's detail
+  (`HeroBackdrop.FocalCrop`). The two settings that darkened/washed the art by default (dimming 35 %, material see-through 25 %) now default to 10 % / 0 and are migrated once (`SettingsVersion` 2) only if still at the old default.
+* **Search box**: magnifier, centred text, one thin accent outline on focus (no thick bottom line, no darkening, no size change), identical in all states.
+* **Keys on the status line**: the type-ahead echoed typed letters into `StatusText`. Removed. (There is no keyboard hook; `RegisterHotKey` only.)
+* **Alt+G**: a failed registration is retried quietly (a previous instance may still be closing), reported only if it persists, the warning clears itself, presses within 350 ms are ignored.
+* **Favorites** change only the favorite state (no reload, no re-binding of the whole game). **Right-click menu** on cards, rows and banner tiles uses the same handlers as the buttons / three-dot menu.
+* **View mode** is remembered (`DefaultLibraryView`) and applied BEFORE the first render (it was only applied when it changed, which never happens at startup).
+* **Language**: StatTile labels are translated where they are shown, filter lists and Core messages go through `Loc`, 40+ missing Turkish strings added.
+* **Sidebar**: one glyph per platform. **Running games**: Riot/League clients and crash reporters never count as the game; Riot's protected game processes are matched by name.
+* **Launch** no longer blocks the window (own STA thread, immediate message, repeated clicks ignored, timings in the log).
+* **Memory**: background bitmaps and the 6 MB crop buffer are recycled; nothing is built for games the selection only passes by (90 ms settle time, cancel-aware decode).
+* **Portable package**: `GameIndex.exe` (native launcher) + `Runtime\` + `Data\`. All user data lives in `Data\` (legacy folders are moved there on first start, nothing is deleted). CI builds, assembles and VERIFIES this layout.

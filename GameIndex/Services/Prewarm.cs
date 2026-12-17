@@ -37,6 +37,7 @@ internal static class Prewarm
     /// <summary>Where the previous launch recorded which loaded files were unsigned (portable folder first, then the fallback location).</summary>
     internal static string[] ListFiles(string baseDir) =>
     [
+        Path.Combine(GameIndex.Core.AppPaths.ResolveRoot(baseDir), "Data", "Cache", "prewarm.txt"),
         Path.Combine(baseDir, "Cache", "prewarm.txt"),
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameIndex", "Cache", "prewarm.txt")
     ];

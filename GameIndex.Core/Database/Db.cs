@@ -51,7 +51,19 @@ public sealed partial class Db
         if (string.IsNullOrEmpty(path)) return null;
         try { return PathUtil.IsUnder(path, _root) ? Path.GetRelativePath(_root, path) : path; } catch { return path; }
     }
-    private string? FromStored(string? path) => string.IsNullOrEmpty(path) ? null : (Path.IsPathRooted(path) ? path : Path.Combine(_root, path));
+    private string? FromStored(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
+        if (Path.IsPathRooted(path)) return path;
+        var resolved = Path.Combine(_root, path);
+        // rows written by the previous layout point into <root>\Assets\...; that folder now lives in <root>\Data\Assets\...
+        if (!File.Exists(resolved) && path.StartsWith("Assets" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            var moved = Path.Combine(_root, "Data", path);
+            if (File.Exists(moved)) return moved;
+        }
+        return resolved;
+    }
 
     // ---------- initialization / migrations / recovery ----------
     private static readonly string[] Migrations =

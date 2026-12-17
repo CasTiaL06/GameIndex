@@ -21,6 +21,31 @@ public static class Loc
     static Loc() { foreach (var (k, v) in Tr) Reverse[v] = k; }
 
     /// <summary>code: "system" | "en" | "tr"</summary>
+    /// <summary>Raised after the language changed. Controls that build their text in code (StatTile labels, ...) update themselves from it.</summary>
+    public static event Action? LanguageChanged;
+
+    private static readonly (System.Text.RegularExpressions.Regex Pattern, string Key)[] MessagePatterns =
+    [
+        (new(@"^Launching (.+) via (.+)…$"), "Launching {0} via {1}…"),
+        (new(@"^Launching (.+)…$"), "Launching {0}…"),
+        (new(@"^Executable not found: (.+)$"), "Executable not found: {0}"),
+        (new(@"^Could not launch (.+?): (.+)$", System.Text.RegularExpressions.RegexOptions.Singleline), "Could not launch {0}: {1}"),
+    ];
+
+    /// <summary>Translates a message that the Core library produced in English (exact sentences or "Launching X via Y…" style patterns). Unknown text is returned unchanged.</summary>
+    public static string Message(string message)
+    {
+        if (Language != "tr" || string.IsNullOrEmpty(message)) return message;
+        var exact = T(message);
+        if (exact != message) return exact;
+        foreach (var (pattern, key) in MessagePatterns)
+        {
+            var m = pattern.Match(message);
+            if (m.Success) return F(key, m.Groups.Cast<System.Text.RegularExpressions.Group>().Skip(1).Select(g => (object)g.Value).ToArray());
+        }
+        return message;
+    }
+
     public static void SetLanguage(string code)
     {
         if (code == "system") code = CultureInfo.InstalledUICulture.TwoLetterISOLanguageName == "tr" ? "tr" : "en";
@@ -28,6 +53,7 @@ public static class Loc
         var culture = CultureInfo.GetCultureInfo(Language == "tr" ? "tr-TR" : "en-US");
         CultureInfo.DefaultThreadCurrentCulture = culture;
         CultureInfo.CurrentCulture = culture;
+        LanguageChanged?.Invoke();
     }
 
     public static string T(string en) => IsTurkish && Tr.TryGetValue(en, out var v) ? v : en;
@@ -177,6 +203,20 @@ public static class Loc
         ["Custom cover image (optional)"] = "Özel kapak görseli (isteğe bağlı)", ["Custom background image (optional)"] = "Özel arka plan görseli (isteğe bağlı)",
         ["Track playtime for any process in the game's folder (for launcher EXEs that start the real game)"] = "Oyun klasöründeki herhangi bir işlem için süre takibi yap (asıl oyunu başlatan başlatıcı EXE'ler için)",
         ["Browse…"] = "Gözat…", ["Banner"] = "Afiş", ["None (static)"] = "Yok (sabit)",
+        ["Play"] = "Oyna", ["Launching {0}…"] = "{0} başlatılıyor…", ["Launching {0} via {1}…"] = "{0}, {1} üzerinden başlatılıyor…", ["{0} is already starting…"] = "{0} zaten başlatılıyor…",
+        ["Executable not found: {0}"] = "Çalıştırılabilir dosya bulunamadı: {0}", ["Could not launch {0}: {1}"] = "{0} başlatılamadı: {1}",
+        ["No executable is set for this game. Use Edit Game to choose one."] = "Bu oyun için çalıştırılabilir dosya ayarlanmamış. Seçmek için Oyunu Düzenle'yi kullanın.",
+        ["Launch was cancelled (administrator permission denied)."] = "Başlatma iptal edildi (yönetici izni reddedildi).",
+        ["Installation folder not found."] = "Kurulum klasörü bulunamadı.", ["Opened installation folder."] = "Kurulum klasörü açıldı.",
+        ["Hotkey {0} could not be registered (Windows error {1})."] = "{0} kısayolu kaydedilemedi (Windows hata kodu {1}).", ["More actions"] = "Diğer işlemler",
+        ["Backup created: "] = "Yedek oluşturuldu: ", ["Backup failed: "] = "Yedekleme başarısız: ", ["Backup location (empty = Data\\Backups)"] = "Yedek konumu (boş = Data\\Backups)",
+        ["Cache cleared. Automatic artwork is being downloaded again; custom artwork was kept."] = "Önbellek temizlendi. Otomatik görseller yeniden indiriliyor; özel görseller korundu.",
+        ["Database restored."] = "Veritabanı geri yüklendi.", ["Enter a key first."] = "Önce bir anahtar girin.", ["Export failed: "] = "Dışa aktarma başarısız: ",
+        ["Import failed: "] = "İçe aktarma başarısız: ", ["Restore failed: "] = "Geri yükleme başarısız: ", ["Library exported to "] = "Kütüphane şuraya aktarıldı: ",
+        ["GameIndex never scans whole drives. Add folders that contain one sub folder per game, e.g. D:\\Games."] = "GameIndex hiçbir zaman tüm sürücüleri taramaz. Her oyun için bir alt klasör içeren klasörler ekleyin, örn. D:\\Games.",
+        ["Key saved. Loading Steam achievements and playtime in the background…"] = "Anahtar kaydedildi. Steam başarımları ve oynama süresi arka planda yükleniyor…",
+        ["Restore database?"] = "Veritabanı geri yüklensin mi?", ["Your current database is backed up first, then replaced by the selected file."] = "Mevcut veritabanınız önce yedeklenir, ardından seçilen dosyayla değiştirilir.",
+        ["Crystal"] = "Kristal", ["Deep"] = "Derin", ["Pulse"] = "Nabız",
         ["Import custom desktop icon…"] = "Özel masaüstü simgesi içe aktar…", ["Remove selected custom icon"] = "Seçili özel simgeyi kaldır",
         ["Any PNG, JPG, BMP, GIF or ICO works. The picture is fitted into a square with its aspect ratio kept; transparent PNGs look best."] = "PNG, JPG, BMP, GIF veya ICO kullanılabilir. Görsel, en boy oranı korunarak bir kareye sığdırılır; şeffaf PNG'ler en iyi sonucu verir.",
         ["App and tray icon"] = "Uygulama ve tepsi simgesi", ["Choose icon…"] = "Simge seç…", ["Reset to default"] = "Varsayılana dön", ["Built-in icon"] = "Yerleşik simge", ["Custom icon"] = "Özel simge",

@@ -4,11 +4,33 @@ using System.Text;
 
 namespace GameIndex.Core.Tracking;
 
-/// <summary>Maps a running process image path to a game. Manual games match by exact EXE (or folder if TrackFolder); platform games by install folder.</summary>
+/// <summary>
+/// Maps a running process to a game. Manual games match by exact EXE (or folder if TrackFolder); platform games by install folder.
+/// Processes that merely belong to a game's folder but are not the game are ignored: crash reporters and installers everywhere, and the Riot/League clients
+/// (a lobby that stays open for hours is not play time). Riot's anti-cheat protects the real game process, so Windows refuses to reveal its path - those
+/// processes are recognised by name instead.
+/// </summary>
 public sealed class WatchList
 {
     private readonly Dictionary<string, long> _exact = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<(string Dir, long Id)> _dirs = new();
+    private readonly List<(string Dir, long Id, string? Platform)> _dirs = new();
+    private readonly Dictionary<string, long> _byName = new(StringComparer.OrdinalIgnoreCase);
+
+    // product folder of the Riot Client -> process name of the real game
+    private static readonly Dictionary<string, string> RiotGameProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["league_of_legends"] = "League of Legends", ["valorant"] = "VALORANT-Win64-Shipping", ["bacon"] = "LoR",
+    };
+    private static readonly string[] HelperMarkers = ["CrashHandler", "CrashReport", "crashpad", "CrashSender", "BsSndRpt", "vcredist", "dxsetup", "UnityCrash"];
+    private static readonly string[] RiotClientPrefixes = ["RiotClient", "LeagueClient", "riot-client", "RiotGames"];
+
+    /// <summary>True for executables that live in a game's folder without being the game.</summary>
+    public static bool IsHelper(string fileName, string? platformId)
+    {
+        var n = Path.GetFileNameWithoutExtension(fileName);
+        if (HelperMarkers.Any(m => n.Contains(m, StringComparison.OrdinalIgnoreCase))) return true;
+        return platformId == PlatformIds.Riot && RiotClientPrefixes.Any(p => n.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+    }
 
     public static WatchList Build(IEnumerable<Game> games)
     {
@@ -19,7 +41,9 @@ public sealed class WatchList
             {
                 if (g.IsManual && !g.TrackFolder && !string.IsNullOrEmpty(g.ExePath)) { w._exact[PathUtil.Norm(g.ExePath)] = g.Id; continue; }
                 var dir = !string.IsNullOrEmpty(g.InstallDir) ? g.InstallDir : (string.IsNullOrEmpty(g.ExePath) ? null : Path.GetDirectoryName(g.ExePath));
-                if (!string.IsNullOrEmpty(dir)) w._dirs.Add((PathUtil.Norm(dir) + Path.DirectorySeparatorChar, g.Id));
+                if (!string.IsNullOrEmpty(dir)) w._dirs.Add((PathUtil.Norm(dir) + Path.DirectorySeparatorChar, g.Id, g.PlatformId));
+                if (g.PlatformId == PlatformIds.Riot && !string.IsNullOrEmpty(g.ExternalId)
+                    && RiotGameProcesses.TryGetValue(g.ExternalId.Split('.')[0], out var processName)) w._byName[processName] = g.Id;
             }
             catch { }
         }
@@ -27,12 +51,18 @@ public sealed class WatchList
         return w;
     }
 
-    public long? Match(string processPath)
+    /// <param name="processPath">Full image path, or null when Windows refuses to give it (protected process).</param>
+    public long? Match(string? processPath, string? processName = null)
     {
-        if (_exact.TryGetValue(processPath, out var id)) return id;
-        foreach (var (dir, gid) in _dirs)
-            if (processPath.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) return gid;
-        return null;
+        if (!string.IsNullOrEmpty(processPath))
+        {
+            if (_exact.TryGetValue(processPath, out var id)) return id;
+            foreach (var (dir, gid, platform) in _dirs)
+                if (processPath.StartsWith(dir, StringComparison.OrdinalIgnoreCase))
+                    return IsHelper(Path.GetFileName(processPath), platform) ? null : gid;    // a helper of THIS game's folder never falls through to another game
+            return null;
+        }
+        return processName is not null && _byName.TryGetValue(processName, out var named) ? named : null;
     }
 }
 
@@ -130,7 +160,7 @@ public sealed class PlaytimeTracker : IDisposable
                 if (!_pids.TryGetValue(pid, out var e))
                 {
                     var path = NativeProc.GetImagePath(pid);
-                    e = (path, path is null ? null : _watch.Match(path));
+                    e = (path, _watch.Match(path, path is null ? p.ProcessName : null));
                     _pids[pid] = e;
                 }
                 if (e.GameId is long gid) running.Add(gid);

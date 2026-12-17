@@ -20,55 +20,13 @@
             </Rectangle>
             <Image x:Name="BgA" Stretch="Uniform" VerticalAlignment="Top" />
             <Image x:Name="BgB" Stretch="Uniform" VerticalAlignment="Top" Opacity="0" />
-            <!-- soft shade: starts inside the hero and deepens towards the bottom, so text stays readable while the colours of the art continue -->
-            <Rectangle x:Name="ExtShade" VerticalAlignment="Top" HorizontalAlignment="Left" Visibility="Collapsed" IsHitTestVisible="False">
-                <Rectangle.Fill>
-                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
-                        <GradientStop Color="#000B0D12" Offset="0" />
-                        <GradientStop Color="#200B0D12" Offset="0.15" />
-                        <GradientStop Color="#580B0D12" Offset="0.35" />
-                        <GradientStop Color="#820B0D12" Offset="0.6" />
-                        <GradientStop Color="#980B0D12" Offset="0.82" />
-                        <GradientStop Color="#A00B0D12" Offset="1" />
-                    </LinearGradientBrush>
-                </Rectangle.Fill>
-            </Rectangle>
             <!-- No wide background available: show the cover/icon completely (Uniform = fitted, never zoomed or cropped) -->
             <Border x:Name="BgArtHost" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,60,120,140" Padding="22" CornerRadius="40"
                     BorderThickness="1" BorderBrush="{StaticResource BorderSoftBrush}" Background="#22FFFFFF">
                 <Image x:Name="BgArt" Stretch="Uniform" />
             </Border>
-            <Rectangle x:Name="DimOverlay" Fill="Black" Opacity="0.35" />
-            <Rectangle>
-                <Rectangle.Fill>
-                    <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
-                        <GradientStop Color="#660B0D12" Offset="0" />
-                        <GradientStop Color="#610B0D12" Offset="0.1" />
-                        <GradientStop Color="#520B0D12" Offset="0.2" />
-                        <GradientStop Color="#3E0B0D12" Offset="0.3" />
-                        <GradientStop Color="#280B0D12" Offset="0.4" />
-                        <GradientStop Color="#140B0D12" Offset="0.5" />
-                        <GradientStop Color="#050B0D12" Offset="0.6" />
-                        <GradientStop Color="#010B0D12" Offset="0.65" />
-                        <GradientStop Color="#000B0D12" Offset="0.7" />
-                    </LinearGradientBrush>
-                </Rectangle.Fill>
-            </Rectangle>
-            <Rectangle>
-                <Rectangle.Fill>
-                    <LinearGradientBrush StartPoint="0.5,1" EndPoint="0.5,0">
-                        <GradientStop Color="#660B0D12" Offset="0" />
-                        <GradientStop Color="#5F0B0D12" Offset="0.1" />
-                        <GradientStop Color="#4D0B0D12" Offset="0.2" />
-                        <GradientStop Color="#350B0D12" Offset="0.3" />
-                        <GradientStop Color="#1C0B0D12" Offset="0.4" />
-                        <GradientStop Color="#090B0D12" Offset="0.5" />
-                        <GradientStop Color="#030B0D12" Offset="0.56" />
-                        <GradientStop Color="#000B0D12" Offset="0.62" />
-                    </LinearGradientBrush>
-                </Rectangle.Fill>
-            </Rectangle>
-                            </Grid>
+            <Rectangle x:Name="DimOverlay" Fill="Black" Opacity="0.10" />
+        </Grid>
 
         <!-- game logo: its own layer (full opacity), placed in the safe area between the navigation, the carousel and the title -->
         <Image x:Name="BgLogo" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Collapsed" IsHitTestVisible="False" />
@@ -158,7 +116,26 @@
                         <Button x:Name="QuickButton" CornerRadius="18" Click="QuickButton_Click" ToolTipService.ToolTip="Quick switch (Ctrl+K)" VerticalAlignment="Stretch" Padding="12,0">
                             <FontIcon Glyph="&#xE8AB;" FontSize="16" />
                         </Button>
-                        <TextBox x:Name="SearchBox" CornerRadius="18" Width="210" PlaceholderText="Search games" Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        <Grid Width="230" Height="40" VerticalAlignment="Center">
+                            <Grid.Resources>
+                                <!-- same look in every state; focus = a thin even accent outline (no thick bottom line, no darkening, the size never changes) -->
+                                <StaticResource x:Key="TextControlBackground" ResourceKey="ElevatedPanelBrush" />
+                                <StaticResource x:Key="TextControlBackgroundPointerOver" ResourceKey="ElevatedPanelBrush" />
+                                <StaticResource x:Key="TextControlBackgroundFocused" ResourceKey="ElevatedPanelBrush" />
+                                <StaticResource x:Key="TextControlBackgroundDisabled" ResourceKey="ElevatedPanelBrush" />
+                                <StaticResource x:Key="TextControlBorderBrush" ResourceKey="BorderSoftBrush" />
+                                <StaticResource x:Key="TextControlBorderBrushPointerOver" ResourceKey="BorderSoftBrush" />
+                                <StaticResource x:Key="TextControlBorderBrushFocused" ResourceKey="AccentBrush" />
+                                <StaticResource x:Key="TextControlBorderBrushDisabled" ResourceKey="BorderSoftBrush" />
+                                <Thickness x:Key="TextControlBorderThemeThickness">1</Thickness>
+                                <Thickness x:Key="TextControlBorderThemeThicknessFocused">1</Thickness>
+                            </Grid.Resources>
+                            <TextBox x:Name="SearchBox" Height="40" MinHeight="40" CornerRadius="20" FontSize="14" Padding="42,9,38,9" PlaceholderText="Search games"
+                                     VerticalContentAlignment="Center" AutomationProperties.Name="Search games"
+                                     Text="{x:Bind ViewModel.SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                            <FontIcon x:Name="SearchIcon" Glyph="&#xE721;" FontSize="15" Margin="15,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                      IsHitTestVisible="False" Foreground="{StaticResource TextSecondaryBrush}" />
+                        </Grid>
                         <ComboBox x:Name="PlatformCombo" CornerRadius="18" Width="150" ItemsSource="{x:Bind ViewModel.PlatformOptions}" SelectionChanged="PlatformCombo_SelectionChanged" />
                         <ComboBox x:Name="CategoryCombo" CornerRadius="18" Width="150" ItemsSource="{x:Bind ViewModel.CategoryOptions}" SelectionChanged="CategoryCombo_SelectionChanged" />
                         <ComboBox x:Name="SortCombo" CornerRadius="18" Width="170" SelectedIndex="{x:Bind ViewModel.SortIndex, Mode=TwoWay}" Visibility="{x:Bind ViewModel.SortVisibility, Mode=OneWay}">
@@ -227,7 +204,7 @@
                                 <Button x:Name="MoreButton" Style="{StaticResource GhostButtonStyle}" ToolTipService.ToolTip="More actions">
                                     <FontIcon Glyph="&#xE712;" FontSize="14" />
                                     <Button.Flyout>
-                                        <MenuFlyout>
+                                        <MenuFlyout MenuFlyoutPresenterStyle="{StaticResource GlassMenuStyle}">
                                             <MenuFlyoutItem Text="Open Installation Folder" Click="OpenFolder_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                                             <MenuFlyoutItem Text="Toggle Favorite" Click="Favorite_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xEB51;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>
                                             <MenuFlyoutItem Text="Refresh Information" Click="Refresh_Click"><MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;" /></MenuFlyoutItem.Icon></MenuFlyoutItem>

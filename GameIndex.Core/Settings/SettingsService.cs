@@ -14,7 +14,7 @@ public sealed class AppSettings
     public int OverlayOpacityPercent { get; set; } = 95;    // Settings / Details / Quick switch windows
     public int TransparencyPercent { get; set; } = 72;     // opacity of glass panels
     public string Backdrop { get; set; } = "Mica";         // Mica | MicaAlt | Acrylic | None
-    public int BackgroundDimPercent { get; set; } = 35;
+    public int BackgroundDimPercent { get; set; } = 10;      // uniform dimming of the artwork (0-90); the artwork keeps its own colours
     public string? CustomBackgroundImage { get; set; }
     public bool AnimationsEnabled { get; set; } = true;
     public int AnimationSpeedPercent { get; set; } = 100;
@@ -33,7 +33,7 @@ public sealed class AppSettings
     public string CustomAppIcon { get; set; } = "";         // base name of an imported app/tray icon in Assets/CustomIcons ("" = built-in)
     public bool KeepRunningInBackground { get; set; } = true; // closing the window keeps tray + desktop icon + tracking alive
     public string StartupSound { get; set; } = "aurora";    // aurora | crystal | deep | pulse | retro | zen | off
-    public int MaterialVisibility { get; set; } = 25;       // 0-100: how much of the Mica/Acrylic backdrop shows through the artwork layer
+    public int MaterialVisibility { get; set; } = 0;               // 0-100: how much of the Mica/Acrylic backdrop shows through the artwork layer
     public bool IntroAnimation { get; set; } = true;         // animated splash when GameIndex starts
     public string ArtFit { get; set; } = "fit";             // fit = whole image, aspect ratio kept | fill = crop to fill
     public int WindowRoundness { get; set; } = 2;           // 0 = square, 1 = slightly rounded, 2 = rounded (Windows 11 only)
@@ -44,7 +44,9 @@ public sealed class AppSettings
     public bool TaskbarJumpList { get; set; } = true;     // recent/favorite games in the taskbar right-click menu
     public bool AutoDetectGames { get; set; } = true;
     public int ScanIntervalMinutes { get; set; } = 15;
-    public string DefaultLibraryView { get; set; } = "Carousel"; // Carousel | Grid | List
+    public string DefaultLibraryView { get; set; } = "Carousel"; // Carousel | Grid | List | Banner  (also remembers the last view the user picked)
+    /// <summary>0 = a file written before the setting existed. Used for one-time migrations of changed defaults.</summary>
+    public int SettingsVersion { get; set; }
     public bool AutoMetadataRefresh { get; set; } = true;
     public List<string> ScanDirectories { get; set; } = new();
     // Data
@@ -65,12 +67,27 @@ public sealed class SettingsService
 
     public SettingsService(string file) { _file = file; Load(); }
 
+    /// <summary>
+    /// Version 2: the artwork is no longer dimmed by 35 % and no longer 25 % see-through by default (that made every picture look dark and washed out).
+    /// Only values still equal to the OLD defaults are moved to the new ones - a value the user chose on purpose is never touched.
+    /// </summary>
+    public static void MigrateDefaults(AppSettings s)
+    {
+        if (s.SettingsVersion < 2)
+        {
+            if (s.BackgroundDimPercent == 35) s.BackgroundDimPercent = 10;
+            if (s.MaterialVisibility == 25) s.MaterialVisibility = 0;
+            s.SettingsVersion = 2;
+        }
+    }
+
     public void Load()
     {
         try
         {
             if (File.Exists(_file))
                 Current = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_file)) ?? new AppSettings();
+            MigrateDefaults(Current);
         }
         catch (Exception ex)
         {

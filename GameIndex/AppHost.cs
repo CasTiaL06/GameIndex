@@ -31,6 +31,7 @@ public sealed class AppHost : IDisposable
         Log.Init(paths.LogsDir);
         StartupTrace.Begin(paths.LogsDir);
         Log.Info($"GameIndex starting. Root={paths.Root} Portable={paths.IsPortable}");
+        foreach (var m in paths.Migrated) Log.Info("Moved user data of the previous layout: " + m);
         if (paths.Warning is not null) Log.Warn(paths.Warning);
 
         var settings = StartupTrace.Measure("settings loaded", () => new SettingsService(paths.SettingsFile));

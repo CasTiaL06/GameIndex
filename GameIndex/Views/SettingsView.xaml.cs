@@ -83,16 +83,16 @@ public sealed partial class SettingsView : UserControl
 
     private void SaveKey_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(SteamKeyBox.Password)) { Vm.Message = "Enter a key first."; return; }
+        if (string.IsNullOrWhiteSpace(SteamKeyBox.Password)) { Vm.Message = Loc.T("Enter a key first."); return; }
         Vm.SaveSteamKey(SteamKeyBox.Password);
         SteamKeyBox.Password = "";
         _ = RefreshAllSteam();
     }
-    private void RemoveKey_Click(object sender, RoutedEventArgs e) { Vm.SaveSteamKey(""); Vm.Message = "Steam API key removed."; }
+    private void RemoveKey_Click(object sender, RoutedEventArgs e) { Vm.SaveSteamKey(""); Vm.Message = Loc.T("Steam API key removed."); }
 
     private async Task RefreshAllSteam()
     {
-        Vm.Message = "Key saved. Loading Steam achievements and playtime in the background…";
+        Vm.Message = Loc.T("Key saved. Loading Steam achievements and playtime in the background…");
         await AppHost.Instance.Info.RefreshStaleAsync();
     }
 
@@ -107,27 +107,27 @@ public sealed partial class SettingsView : UserControl
         try
         {
             var file = await Task.Run(() => AppHost.Instance.Db.Backup(string.IsNullOrEmpty(Vm.BackupDirectory) ? null : Vm.BackupDirectory));
-            Vm.Message = "Backup created: " + file;
+            Vm.Message = Loc.T("Backup created: ") + file;
         }
-        catch (Exception ex) { Vm.Message = "Backup failed: " + ex.Message; }
+        catch (Exception ex) { Vm.Message = Loc.T("Backup failed: ") + ex.Message; }
     }
 
     private async void Restore_Click(object sender, RoutedEventArgs e)
     {
         var f = await Platform.PickFileAsync(_window, ".db");
         if (f is null) return;
-        var ask = new ContentDialog { XamlRoot = XamlRoot, Title = "Restore database?", Content = "Your current database is backed up first, then replaced by the selected file.", PrimaryButtonText = "Restore", CloseButtonText = "Cancel" };
+        var ask = new ContentDialog { XamlRoot = XamlRoot, Title = Loc.T("Restore database?"), Content = Loc.T("Your current database is backed up first, then replaced by the selected file."), PrimaryButtonText = Loc.T("Restore"), CloseButtonText = Loc.T("Cancel") };
         if (await ask.ShowAsync() != ContentDialogResult.Primary) return;
-        try { await Task.Run(() => AppHost.Instance.Db.Restore(f)); await _main.ReloadAsync(); AppHost.Instance.Tracker.InvalidateWatchList(); Vm.Message = "Database restored."; }
-        catch (Exception ex) { Vm.Message = "Restore failed: " + ex.Message; }
+        try { await Task.Run(() => AppHost.Instance.Db.Restore(f)); await _main.ReloadAsync(); AppHost.Instance.Tracker.InvalidateWatchList(); Vm.Message = Loc.T("Database restored."); }
+        catch (Exception ex) { Vm.Message = Loc.T("Restore failed: ") + ex.Message; }
     }
 
     private async void Export_Click(object sender, RoutedEventArgs e)
     {
         var f = await Platform.SaveFileAsync(_window, "GameIndex-library", "GameIndex library", ".json");
         if (f is null) return;
-        try { await Task.Run(() => AppHost.Instance.Db.ExportLibrary(f)); Vm.Message = "Library exported to " + f; }
-        catch (Exception ex) { Vm.Message = "Export failed: " + ex.Message; }
+        try { await Task.Run(() => AppHost.Instance.Db.ExportLibrary(f)); Vm.Message = Loc.T("Library exported to ") + f; }
+        catch (Exception ex) { Vm.Message = Loc.T("Export failed: ") + ex.Message; }
     }
 
     private async void Import_Click(object sender, RoutedEventArgs e)
@@ -135,7 +135,7 @@ public sealed partial class SettingsView : UserControl
         var f = await Platform.PickFileAsync(_window, ".json");
         if (f is null) return;
         try { var n = await Task.Run(() => AppHost.Instance.Db.ImportLibrary(f)); await _main.ReloadAsync(); Vm.Message = $"Import finished. {n} game(s) added; existing data was kept."; }
-        catch (Exception ex) { Vm.Message = "Import failed: " + ex.Message; }
+        catch (Exception ex) { Vm.Message = Loc.T("Import failed: ") + ex.Message; }
     }
 
     private async void ClearCache_Click(object sender, RoutedEventArgs e)
@@ -143,7 +143,7 @@ public sealed partial class SettingsView : UserControl
         await Task.Run(() => AppHost.Instance.Artwork.ClearAutomatic());
         await _main.ReloadAsync();
         _ = AppHost.Instance.Info.RefreshStaleAsync();
-        Vm.Message = "Cache cleared. Automatic artwork is being downloaded again; custom artwork was kept.";
+        Vm.Message = Loc.T("Cache cleared. Automatic artwork is being downloaded again; custom artwork was kept.");
     }
 
     private void OpenData_Click(object sender, RoutedEventArgs e) =>

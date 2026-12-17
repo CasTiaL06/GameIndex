@@ -5,7 +5,7 @@ namespace GameIndex.Views;
 
 public sealed partial class StatTile : UserControl
 {
-    public static readonly DependencyProperty LabelProperty = DependencyProperty.Register(nameof(Label), typeof(string), typeof(StatTile), new PropertyMetadata(""));
+    public static readonly DependencyProperty LabelProperty = DependencyProperty.Register(nameof(Label), typeof(string), typeof(StatTile), new PropertyMetadata("", (d, _) => ((StatTile)d).UpdateLabel()));
     public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(nameof(Value), typeof(string), typeof(StatTile), new PropertyMetadata(""));
     public static readonly DependencyProperty DetailProperty = DependencyProperty.Register(nameof(Detail), typeof(string), typeof(StatTile), new PropertyMetadata(""));
     public static readonly DependencyProperty GlyphProperty = DependencyProperty.Register(nameof(Glyph), typeof(string), typeof(StatTile), new PropertyMetadata("\uE946"));
@@ -19,7 +19,18 @@ public sealed partial class StatTile : UserControl
     public string Glyph { get => (string)GetValue(GlyphProperty); set => SetValue(GlyphProperty, value); }
     public double Progress { get => (double)GetValue(ProgressProperty); set => SetValue(ProgressProperty, value); }
 
-    public StatTile() { InitializeComponent(); UpdateBar(); }
+    public StatTile()
+    {
+        InitializeComponent(); UpdateBar(); UpdateLabel();
+        Loaded += (_, _) => { Services.Loc.LanguageChanged -= UpdateLabel; Services.Loc.LanguageChanged += UpdateLabel; UpdateLabel(); };
+        Unloaded += (_, _) => Services.Loc.LanguageChanged -= UpdateLabel;
+    }
+
+    /// <summary>The label is translated HERE, from the English key, every time it or the language changes (a translation applied from outside was overwritten by the binding that follows).</summary>
+    private void UpdateLabel()
+    {
+        if (LabelBlock is not null) LabelBlock.Text = Services.Loc.T(Label);
+    }
 
     private void UpdateBar()
     {

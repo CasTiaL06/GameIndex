@@ -136,7 +136,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string DataLocation => _h.Paths.Root;
     public string ModeText => _h.Paths.IsPortable ? Services.Loc.T("Portable mode: all data is stored next to GameIndex.exe.") : (_h.Paths.Warning ?? "Installed mode");
     public string DatabasePath => _h.Paths.DatabaseFile;
-    public string ArtworkPath => Path.Combine(_h.Paths.Root, "Assets");
+    public string ArtworkPath => Path.Combine(_h.Paths.DataDir, "Assets");
     public string BackupPath => string.IsNullOrEmpty(BackupDirectory) ? _h.Paths.BackupsDir : BackupDirectory;
     public string SteamKeyState => Services.Loc.T(string.IsNullOrEmpty(_h.Settings.GetSteamApiKey()) ? "No API key saved" : "API key saved (encrypted with Windows DPAPI)");
 

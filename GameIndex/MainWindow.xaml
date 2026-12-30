@@ -68,7 +68,9 @@
                                         <ColumnDefinition Width="48" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Visibility="{x:Bind ItemVisibility}" Foreground="{StaticResource TextPrimaryBrush}" />
+                                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="16" Visibility="{x:Bind GlyphVisibility, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" />
+                                    <!-- a platform's own icon (from its launcher): same 20 px box and the same alignment as the symbols -->
+                                    <Image Source="{x:Bind BrandIcon, Mode=OneWay}" Width="20" Height="20" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{x:Bind BrandVisibility, Mode=OneWay}" />
                                     <TextBlock Grid.Column="1" Text="{x:Bind Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Visibility="{x:Bind LabelVisibility, Mode=OneWay}" Foreground="{StaticResource TextPrimaryBrush}" />
                                     <TextBlock Grid.ColumnSpan="2" Text="{x:Bind Label}" FontSize="10" CharacterSpacing="150" Margin="14,0,0,0" VerticalAlignment="Center" Visibility="{x:Bind HeaderTextVisibility, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" />
                                     <Rectangle Grid.ColumnSpan="2" Height="1" Margin="10,0" VerticalAlignment="Center" Fill="{StaticResource BorderSoftBrush}" Visibility="{x:Bind DividerVisibility, Mode=OneWay}" />

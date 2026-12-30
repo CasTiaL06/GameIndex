@@ -2,6 +2,7 @@ using System.Runtime.InteropServices.WindowsRuntime;
 using GameIndex.Core;
 using GameIndex.Core.Integrations;
 using GameIndex.Core.Models;
+using GameIndex.Core.Services;
 using GameIndex.Services;
 using GameIndex.ViewModels;
 using GameIndex.Views;
@@ -98,7 +99,15 @@ public sealed partial class MainWindow : Window
         LibraryBanner.RightTapped += OnListRightTapped;                               // banner tiles
         SearchBox.GotFocus += (_, _) => SearchIcon.Foreground = (Brush)Application.Current.Resources["AccentBrush"];
         SearchBox.LostFocus += (_, _) => SearchIcon.Foreground = (Brush)Application.Current.Resources["TextSecondaryBrush"];
-        BackgroundHost.SizeChanged += (_, _) => { LayoutHero(); DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, LayoutHero); QueueBackgroundRefresh(); };   // re-fit on resize (and once more after the layout pass)
+        _hero = new HeroImages(host.Paths.CacheDir);
+        BackgroundHost.SizeChanged += (_, e) =>
+        {
+            BackgroundHost.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, e.NewSize.Height) };      // the hero is drawn larger than the window and cut here
+            RelayoutHero();
+            LayoutHero();
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, LayoutHero);
+            if (_heroShown is null) QueueBackgroundRefresh();               // first layout / nothing shown yet
+        };   // re-fit on resize (and once more after the layout pass)
         Sidebar.SizeChanged += (_, _) => LayoutHero();
         InfoPanel.SizeChanged += (_, _) => LayoutHero();
         CarouselScroller.SizeChanged += (_, _) => LayoutHero();
@@ -511,33 +520,63 @@ public sealed partial class MainWindow : Window
     }
 
     // ---------- background cross-fade ----------
-    private string? _composedKey;                          // path|width|height of the background bitmap that is on screen
-    private readonly WriteableBitmap?[] _bitmapSlots = new WriteableBitmap?[3];
+    // ---------- background: the hero picture, sharp, covering the window ----------
+    private HeroImages _hero = null!;
+    private string? _heroShown;                              // the hero on screen
+    private HeroProfile? _heroProfile;                       // its size and where its detail is
+    private int _heroDecodeWidth;                            // pixel width of the bitmap that is on screen
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _resizeTimer, _preloadTimer;
 
-    /// <summary>
-    /// A bitmap of the right size that no Image is showing right now - re-used for the next background instead of allocating a new 6 MB bitmap
-    /// (and waiting for the garbage collector to give the old one back) on every selection.
-    /// </summary>
-    private WriteableBitmap AcquireBitmap(int width, int height)
-    {
-        for (var i = 0; i < _bitmapSlots.Length; i++)
-            if (_bitmapSlots[i] is { } b && (b.PixelWidth != width || b.PixelHeight != height)) _bitmapSlots[i] = null;           // the window was resized: those are the wrong size now
-        foreach (var b in _bitmapSlots)
-            if (b is not null && !ReferenceEquals(b, _currentBg) && !ReferenceEquals(b, BgA.Source) && !ReferenceEquals(b, BgB.Source)) return b;
-        var created = new WriteableBitmap(width, height);
-        for (var i = 0; i < _bitmapSlots.Length; i++) if (_bitmapSlots[i] is null) { _bitmapSlots[i] = created; break; }
-        return created;
-    }
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _resizeTimer;
+    private double PixelsPerUnit => BackgroundHost.XamlRoot?.RasterizationScale ?? 1.0;
 
-    private (int Width, int Height) BackgroundPixels()
+    private static void ApplyHeroLayout(Image img, HeroPlacement p)
     {
-        var scale = BackgroundHost.XamlRoot?.RasterizationScale ?? 1.0;
-        return ((int)Math.Round(BackgroundHost.ActualWidth * scale), (int)Math.Round(BackgroundHost.ActualHeight * scale));
+        img.Stretch = Stretch.Fill;                                                       // the element already has the picture's own proportions
+        img.HorizontalAlignment = HorizontalAlignment.Left; img.VerticalAlignment = VerticalAlignment.Top;
+        img.Width = p.Width; img.Height = p.Height;
+        img.Margin = new Thickness(-p.OffsetX, -p.OffsetY, 0, 0);                         // BackgroundHost clips to the window
     }
 
-    /// <summary>The window size or the selected game changed: build (or rebuild) the background. Layout changes are debounced so dragging a window edge does not recompute on every pixel.</summary>
-    private void QueueBackgroundRefresh()
+    private static void ResetLayout(Image img)
+    {
+        img.Stretch = Stretch.UniformToFill; img.HorizontalAlignment = HorizontalAlignment.Stretch; img.VerticalAlignment = VerticalAlignment.Stretch;
+        img.Width = double.NaN; img.Height = double.NaN; img.Margin = new Thickness(0);
+    }
+
+    private static void CopyLayout(Image from, Image to)
+    {
+        to.Stretch = from.Stretch; to.HorizontalAlignment = from.HorizontalAlignment; to.VerticalAlignment = from.VerticalAlignment;
+        to.Width = from.Width; to.Height = from.Height; to.Margin = from.Margin;
+    }
+
+    /// <summary>Completes when the bitmap is decoded (or has failed / after 4 s).</summary>
+    private static async Task<bool> OpenedAsync(BitmapImage bitmap)
+    {
+        if (bitmap.PixelWidth > 0) return true;
+        var tcs = new TaskCompletionSource<bool>();
+        void Detach() { bitmap.ImageOpened -= Opened; bitmap.ImageFailed -= Failed; }
+        void Opened(object s, RoutedEventArgs e) { Detach(); tcs.TrySetResult(true); }
+        void Failed(object s, ExceptionRoutedEventArgs e) { Detach(); tcs.TrySetResult(false); }
+        bitmap.ImageOpened += Opened; bitmap.ImageFailed += Failed;
+        if (bitmap.PixelWidth > 0) { Detach(); return true; }
+        if (await Task.WhenAny(tcs.Task, Task.Delay(4000)) != tcs.Task) { Detach(); return false; }
+        return tcs.Task.Result;
+    }
+
+    /// <summary>The window changed shape: the same bitmap is simply placed again (GPU scaling, no decoding). Only if the window became much larger is it decoded wider.</summary>
+    private void RelayoutHero()
+    {
+        if (_heroProfile is null || _heroShown is null) return;
+        double w = BackgroundHost.ActualWidth, h = BackgroundHost.ActualHeight;
+        if (w < 64 || h < 64) return;
+        var p = HeroBackdrop.Place(_heroProfile, w, h);
+        ApplyHeroLayout(BgA, p);
+        if (_bgSb is not null) ApplyHeroLayout(BgB, p);
+        LayoutHero();
+        if (HeroBackdrop.DecodeWidth(_heroProfile, p, PixelsPerUnit) > _heroDecodeWidth * 1.25) QueueBackgroundRefresh(forceReload: true);
+    }
+
+    private void QueueBackgroundRefresh(bool forceReload = false)
     {
         if (_resizeTimer is null)
         {
@@ -545,68 +584,104 @@ public sealed partial class MainWindow : Window
             _resizeTimer.IsRepeating = false;
             _resizeTimer.Tick += (_, _) => { _resizeTimer!.Stop(); UpdateBackground(false); };
         }
+        if (forceReload) _heroShown = null;                   // next UpdateBackground decodes again at the new size
         _resizeTimer.Stop();
-        _resizeTimer.Interval = TimeSpan.FromMilliseconds(_composedKey is null ? 60 : 160);
+        _resizeTimer.Interval = TimeSpan.FromMilliseconds(forceReload ? 250 : 60);
         _resizeTimer.Start();
     }
 
+    /// <summary>The game next to the selected one is decoded in advance (in the background), so moving the selection shows its background immediately.</summary>
+    private void SchedulePreload()
+    {
+        if (_preloadTimer is null)
+        {
+            _preloadTimer = DispatcherQueue.CreateTimer();
+            _preloadTimer.IsRepeating = false;
+            _preloadTimer.Interval = TimeSpan.FromMilliseconds(350);
+            _preloadTimer.Tick += (_, _) => { _preloadTimer!.Stop(); PreloadNeighbors(); };
+        }
+        _preloadTimer.Stop(); _preloadTimer.Start();
+    }
+
+    private async void PreloadNeighbors()
+    {
+        var sel = ViewModel.Selected; var games = ViewModel.Games;
+        double w = BackgroundHost.ActualWidth, h = BackgroundHost.ActualHeight;
+        if (sel is null || w < 64 || h < 64) return;
+        var index = games.IndexOf(sel);
+        if (index < 0) return;
+        foreach (var j in new[] { index + 1, index - 1 })
+        {
+            if (j < 0 || j >= games.Count || !games[j].HasHero) continue;
+            var neighbour = games[j]; var path = neighbour.Model.BackgroundPath!;
+            var profile = await _hero.GetProfileAsync(path);
+            if (profile is null || !ReferenceEquals(ViewModel.Selected, sel)) return;                    // the selection moved on: stop preparing for the old one
+            _hero.GetImage(path, HeroBackdrop.DecodeWidth(profile, HeroBackdrop.Place(profile, w, h), PixelsPerUnit));
+            _ = neighbour.LoadLogoPlacementAsync();
+        }
+    }
+
+    /// <summary>Selected game or window changed: show the right background. Everything slow happens off the UI thread; a result that arrives after a newer request is dropped.</summary>
     private async void UpdateBackground(bool animate = true)
     {
         var sel = ViewModel.Selected;
         var heroPath = sel is not null && sel.HasHero ? sel.Model.BackgroundPath : null;
-        var token = ++_bgToken;                            // a result that arrives after a newer request is dropped (fast game switching, resizing)
-        ImageSource? src; var fitTop = false; var sameGame = false;
+        var token = ++_bgToken;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        ImageSource? src; HeroPlacement? placement = null; HeroProfile? profile = null;
         if (heroPath is not null)
         {
-            var (pw, ph) = BackgroundPixels();
-            if (pw < 64 || ph < 64) return;                // layout not ready yet: the first SizeChanged asks again
-            var key = $"{heroPath}|{pw}|{ph}";
-            if (key == _composedKey) return;
-            sameGame = _composedKey?.StartsWith(heroPath + "|", StringComparison.Ordinal) == true;
-            if (_composedKey is not null && !sameGame)
+            double w = BackgroundHost.ActualWidth, h = BackgroundHost.ActualHeight;
+            if (w < 64 || h < 64) return;                                  // layout not ready: the first SizeChanged asks again
+            if (heroPath == _heroShown && _heroProfile is not null) { RelayoutHero(); return; }
+            profile = await _hero.GetProfileAsync(heroPath);
+            if (token != _bgToken) return;
+            if (profile is not null)
             {
-                await Task.Delay(90);                         // scrolling quickly through games: only the game the selection settles on is built (CPU, memory, no wasted decodes)
-                if (token != _bgToken) return;
+                placement = HeroBackdrop.Place(profile, w, h);
+                var decodeWidth = HeroBackdrop.DecodeWidth(profile, placement.Value, PixelsPerUnit);
+                var bitmap = _hero.TryGetReady(heroPath, decodeWidth);
+                if (bitmap is null)
+                {
+                    if (_heroShown is not null) { await Task.Delay(70); if (token != _bgToken) return; }      // browsing quickly: decode only the game the selection settles on
+                    bitmap = _hero.GetImage(heroPath, decodeWidth);
+                    if (!await OpenedAsync(bitmap)) { _hero.Forget(heroPath); bitmap = null; }
+                    if (token != _bgToken) return;
+                }
+                if (bitmap is not null) { src = bitmap; _heroDecodeWidth = decodeWidth; }
+                else { src = sel!.BackgroundImage; placement = null; profile = null; }                        // could not decode wide: the game's own small bitmap, centred
             }
-            var composed = await HeroComposer.ComposeAsync(heroPath, pw, ph, () => token != _bgToken);
-            if (token != _bgToken) { composed?.Release(); return; }
-            if (composed is not null)
-            {
-                var wb = AcquireBitmap(composed.Width, composed.Height);
-                using (var stream = wb.PixelBuffer.AsStream()) stream.Write(composed.Bgra, 0, composed.ByteCount);
-                wb.Invalidate();
-                composed.Release();
-                src = wb; _heroAspect = composed.Aspect; _composedKey = key;
-            }
-            else { src = sel!.BackgroundImage; fitTop = true; _heroAspect = 1240.0 / 3840.0; _composedKey = null; }   // could not compose: show the picture itself, fitted to the width
+            else { src = sel!.BackgroundImage; }
         }
         else
         {
-            _composedKey = null; _heroAspect = 0;
             src = null;
             var custom = _h.Settings.Current.CustomBackgroundImage;
             if (!string.IsNullOrEmpty(custom) && File.Exists(custom)) src = new BitmapImage(new Uri(custom)) { DecodePixelWidth = 1920 };
         }
-        if (ReferenceEquals(src, _currentBg)) return;
-        _currentBg = src;
-        SetBackgroundMode(fitTop);
-        LayoutHero();
-        if (sameGame) animate = false;                     // only the size changed: swap without a fade
 
-        if (_bgSb is not null) { _bgSb.Stop(); if (BgB.Source is not null) BgA.Source = BgB.Source; BgB.Opacity = 0; BgA.Opacity = 1; }
-        if (!animate || !_h.Settings.Current.AnimationsEnabled) { BgA.Source = src; BgA.Opacity = 1; BgB.Source = null; BgB.Opacity = 0; return; }
+        if (ReferenceEquals(src, _currentBg) && placement is null) return;
+        _currentBg = src;
+        _heroShown = profile is not null ? heroPath : null; _heroProfile = profile; _heroAspect = profile?.Aspect ?? (heroPath is not null ? 1240.0 / 3840.0 : 0);
+        if (heroPath is not null && sel is not null) SchedulePreload();
+        LayoutHero();
+        Log.Info($"Background of '{sel?.Title}' ready {clock.ElapsedMilliseconds} ms after the selection (profile + decode, off the UI thread){(animate ? "" : " [resize]")}");
+
+        void Lay(Image img) { if (placement is { } p) ApplyHeroLayout(img, p); else ResetLayout(img); }
+        if (_bgSb is not null) { _bgSb.Stop(); if (BgB.Source is not null) { BgA.Source = BgB.Source; CopyLayout(BgB, BgA); } BgB.Opacity = 0; BgA.Opacity = 1; }
+        if (!animate || !_h.Settings.Current.AnimationsEnabled) { Lay(BgA); BgA.Source = src; BgA.Opacity = 1; BgB.Source = null; BgB.Opacity = 0; return; }
 
         var ms = 380.0 * 100 / Math.Clamp(_h.Settings.Current.AnimationSpeedPercent, 25, 400);
         var sb = new Storyboard();
         var fade = new DoubleAnimation { Duration = new Duration(TimeSpan.FromMilliseconds(ms)), EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseInOut } };
         if (src is null) { fade.To = 0; Storyboard.SetTarget(fade, BgA); }
-        else { BgB.Source = src; BgB.Opacity = 0; fade.To = 1; Storyboard.SetTarget(fade, BgB); }
+        else { Lay(BgB); BgB.Source = src; BgB.Opacity = 0; fade.To = 1; Storyboard.SetTarget(fade, BgB); }
         Storyboard.SetTargetProperty(fade, "Opacity");
         sb.Children.Add(fade);
         sb.Completed += (_, _) =>
         {
             sb.Stop();
-            BgA.Source = src; BgA.Opacity = 1; BgB.Source = null; BgB.Opacity = 0;
+            Lay(BgA); BgA.Source = src; BgA.Opacity = 1; BgB.Source = null; BgB.Opacity = 0;
             if (ReferenceEquals(_bgSb, sb)) _bgSb = null;
         };
         _bgSb = sb;
@@ -750,21 +825,17 @@ public sealed partial class MainWindow : Window
     // ---------- hero + logo: one continuous picture, never cropped ----------
     private int _bgToken;                                   // bumped whenever the background changes: late results (decoded images, edge colours) of an earlier game are dropped
 
-    /// <summary>The composed background has exactly the shape of the window (picture on top, its colours below), so it fills the window; only the fallback (the raw picture) is fitted to the width.</summary>
-    private void SetBackgroundMode(bool fitTop)
+    private async Task RefreshLogoPlacementAsync(GameViewModel sel)
     {
-        foreach (var img in new[] { BgA, BgB })
-        {
-            img.Stretch = fitTop ? Stretch.Uniform : Stretch.UniformToFill;
-            img.VerticalAlignment = fitTop ? VerticalAlignment.Top : VerticalAlignment.Stretch;
-        }
+        await sel.LoadLogoPlacementAsync();
+        if (ReferenceEquals(ViewModel.Selected, sel)) { _logoPos = sel.CachedLogoPlacement; LayoutHero(); }
     }
 
     private void UpdateLogo(GameViewModel? sel)
     {
         var logo = sel is not null && sel.HasHero ? sel.LogoImage : null;     // the logo belongs on its hero
         BgLogo.Source = logo;
-        _logoPos = sel?.LogoPlacement ?? LogoPosition.Default;
+        _logoPos = sel?.CachedLogoPlacement ?? LogoPosition.Default;          // never blocks: Steam's logo position is read from disk in the background the first time
         _logoAspect = 0;
         if (logo is BitmapImage lb)
         {
@@ -781,6 +852,7 @@ public sealed partial class MainWindow : Window
             }
         }
         LayoutHero();
+        if (sel is not null && sel.HasHero && !sel.LogoPlacementKnown) _ = RefreshLogoPlacementAsync(sel);
     }
 
     /// <summary>The background itself needs no layout work (it is one bitmap of the window's size); only the logo is placed.</summary>

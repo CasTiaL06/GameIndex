@@ -457,58 +457,70 @@ public class HeroBackdropTests
         return px;
     }
 
+    // flat on the left 70 %, busy and colourful on the right 30 % (a character at the edge of the picture)
+    private static GameIndex.Core.Services.HeroProfile CharacterOnTheRight() =>
+        GameIndex.Core.Services.HeroBackdrop.Analyse(Picture(320, 103, (x, y) => x < 224 ? ((byte)90, (byte)90, (byte)90) : ((byte)((x * 31 + y * 17) % 256), (byte)((x * 7) % 256), (byte)((y * 13 + x) % 256))), 320, 103, 3840, 1240);
+
     [Theory]
     [InlineData(3840, 1240, 1560, 940)]
     [InlineData(3840, 1240, 1100, 700)]
-    [InlineData(3840, 1240, 3000, 800)]     // a window wider than the picture: the picture is scaled by width and cropped vertically
+    [InlineData(3840, 1240, 3000, 800)]     // a window wider than the picture: scaled by width, cropped vertically
     [InlineData(1215, 717, 1560, 940)]
-    public void CoverSize_CoversTheWindow_AndKeepsTheAspectRatio(int sw, int sh, int w, int h)
+    public void Place_CoversTheWindow_KeepsTheAspectRatio_AndNeverLeavesAGap(int sw, int sh, int w, int h)
     {
-        var (cw, ch) = GameIndex.Core.Services.HeroBackdrop.CoverSize(sw, sh, w, h);
-        Assert.True(cw >= w && ch >= h);
-        Assert.True(Math.Abs(cw / (double)ch - sw / (double)sh) < 0.01, "the picture must not be stretched");
+        var profile = new GameIndex.Core.Services.HeroProfile { SourceWidth = sw, SourceHeight = sh, Columns = new int[100], Rows = new int[40] };
+        var p = GameIndex.Core.Services.HeroBackdrop.Place(profile, w, h);
+        Assert.True(p.Width >= w - 0.01 && p.Height >= h - 0.01);
+        Assert.True(Math.Abs(p.Width / p.Height - sw / (double)sh) < 0.001, "the picture must not be stretched");
+        Assert.InRange(p.OffsetX, 0, p.Width - w + 0.01); Assert.InRange(p.OffsetY, 0, p.Height - h + 0.01);     // the visible part is always inside the picture
     }
 
-    [Fact] public void Crop_IsAnExactSectionOfThePicture_NoBlur_NoFade_NoChangeOfAnyPixel()
+    [Fact] public void Place_ShowsTheDetailedPart_NotTheCentre()
     {
-        const int SW = 300, SH = 120, W = 160, H = 120, X0 = 97;
-        var src = Picture(SW, SH, (x, y) => ((byte)(x * 7 + y), (byte)(y * 3), (byte)(x ^ y)));
-        var o = GameIndex.Core.Services.HeroBackdrop.Crop(src, SW, SH, X0, 0, W, H);
-        for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) for (var c = 0; c < 3; c++)
-            Assert.Equal(src[(y * SW + X0 + x) * 4 + c], o[(y * W + x) * 4 + c]);        // every output pixel IS the source pixel (a blur or a gradient would change them)
-        for (var i = 3; i < o.Length; i += 4) Assert.Equal(255, o[i]);
+        var p = GameIndex.Core.Services.HeroBackdrop.Place(CharacterOnTheRight(), 1560, 940);
+        var free = p.Width - 1560;
+        Assert.True(p.OffsetX > free * 0.85, $"the window must sit on the right side where the character is, offset {p.OffsetX:F0} of {free:F0}");
     }
 
-    [Fact] public void Crop_NeverReadsOutsideThePicture()
+    [Fact] public void Place_OfEvenlyDetailedPicture_StaysNearTheCentre_AndIsDeterministic()
     {
-        const int SW = 100, SH = 60;
-        var src = Picture(SW, SH, (x, y) => (1, 2, 3));
-        var o = GameIndex.Core.Services.HeroBackdrop.Crop(src, SW, SH, 500, 500, 80, 60);   // an offset far out of range is clamped
-        Assert.Equal(80 * 60 * 4, o.Length);
-    }
-
-    [Fact] public void FocalCrop_FollowsTheDetail_NotTheCentre()
-    {
-        const int SW = 600, SH = 100, W = 200, H = 100;
-        // flat grey on the left 70 %, busy and colourful on the right 30 % (a character at the edge of the picture)
-        var src = Picture(SW, SH, (x, y) => x < 420 ? ((byte)90, (byte)90, (byte)90) : ((byte)((x * 31 + y * 17) % 256), (byte)((x * 7) % 256), (byte)((y * 13 + x) % 256)));
-        var (x0, _) = GameIndex.Core.Services.HeroBackdrop.FocalCrop(src, SW, SH, W, H);
-        Assert.True(x0 >= 330 && x0 <= SW - W, $"the window must sit on the detailed right side, but starts at {x0}");
-    }
-
-    [Fact] public void FocalCrop_OfEvenlyBusyPicture_StaysNearTheCentre_AndIsDeterministic()
-    {
-        const int SW = 600, SH = 100, W = 200, H = 100;
-        var src = Picture(SW, SH, (x, y) => ((byte)((x * 31 + y * 17) % 256), (byte)((x * 7 + y) % 256), (byte)((y * 13 + x * 3) % 256)));
-        var a = GameIndex.Core.Services.HeroBackdrop.FocalCrop(src, SW, SH, W, H); var b = GameIndex.Core.Services.HeroBackdrop.FocalCrop(src, SW, SH, W, H);
+        var even = GameIndex.Core.Services.HeroBackdrop.Analyse(Picture(320, 103, (x, y) => ((byte)((x * 31 + y * 17) % 256), (byte)((x * 7 + y) % 256), (byte)((y * 13 + x * 3) % 256))), 320, 103, 3840, 1240);
+        var a = GameIndex.Core.Services.HeroBackdrop.Place(even, 1560, 940); var b = GameIndex.Core.Services.HeroBackdrop.Place(even, 1560, 940);
         Assert.Equal(a, b);
-        Assert.InRange(a.X, 120, 280);                       // the offset range is 0..400, the middle is 200
+        var free = a.Width - 1560;
+        Assert.InRange(a.OffsetX, free * 0.3, free * 0.7);
     }
 
-    [Fact] public void FocalCrop_WhenThePictureAlreadyFits_ReturnsTheOrigin()
+    [Fact] public void Place_FollowsTheWindowShape_WithoutReanalysing()
     {
-        var src = Picture(200, 100, (x, y) => (1, 2, 3));
-        Assert.Equal((0, 0), GameIndex.Core.Services.HeroBackdrop.FocalCrop(src, 200, 100, 200, 100));
+        var profile = CharacterOnTheRight();                                           // one analysis serves every window size
+        var narrow = GameIndex.Core.Services.HeroBackdrop.Place(profile, 1000, 940); var wide = GameIndex.Core.Services.HeroBackdrop.Place(profile, 2200, 940);
+        Assert.True(narrow.Width - 1000 > wide.Width - 2200);                          // a wider window crops less
+        Assert.True(wide.OffsetX <= wide.Width - 2200 + 0.01);
+    }
+
+    [Fact] public void DecodeWidth_IsSharpForTheWindow_ButNeverMoreThanThePictureHas()
+    {
+        var profile = CharacterOnTheRight();                                           // source 3840 wide
+        var p = GameIndex.Core.Services.HeroBackdrop.Place(profile, 1560, 940);
+        Assert.Equal((int)Math.Ceiling(p.Width * 1.0), GameIndex.Core.Services.HeroBackdrop.DecodeWidth(profile, p, 1.0));
+        Assert.Equal(3840, GameIndex.Core.Services.HeroBackdrop.DecodeWidth(profile, p, 4.0));    // a 4x display never asks for more pixels than exist
+    }
+
+    [Fact] public void Profile_SurvivesStorage()
+    {
+        var original = CharacterOnTheRight();
+        var back = GameIndex.Core.Services.HeroProfile.FromJson(original.ToJson())!;
+        Assert.Equal((original.SourceWidth, original.SourceHeight), (back.SourceWidth, back.SourceHeight));
+        Assert.Equal(original.Columns, back.Columns); Assert.Equal(original.Rows, back.Rows);
+        Assert.Null(GameIndex.Core.Services.HeroProfile.FromJson("not json"));
+    }
+
+    [Fact] public void BestOffsetFraction_HandlesDegenerateInput()
+    {
+        Assert.Equal(0.5, GameIndex.Core.Services.HeroBackdrop.BestOffsetFraction([], 0.5));
+        Assert.Equal(0.5, GameIndex.Core.Services.HeroBackdrop.BestOffsetFraction(new int[50], 0.5));        // no detail at all: centre
+        Assert.Equal(0.5, GameIndex.Core.Services.HeroBackdrop.BestOffsetFraction(new int[50].Select(_ => 1).ToArray(), 1.0));   // the window is the whole picture
     }
 }
 
@@ -671,5 +683,25 @@ public class StartupTraceTests
     {
         var a = StartupTrace.SinceProcessStartMs(); Thread.Sleep(15); var b = StartupTrace.SinceProcessStartMs();
         Assert.True(b - a >= 10 && b > 0);
+    }
+}
+
+
+public class LoggerTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "gi_log_" + Guid.NewGuid().ToString("N"));
+    public LoggerTests() => Directory.CreateDirectory(_dir);
+    public void Dispose() { try { Directory.Delete(_dir, true); } catch { } }
+
+    [Fact] public void LoggingNeverWaitsForTheDisk_AndNothingIsLostOnFlush()
+    {
+        Log.Init(_dir);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 500; i++) Log.Info("line " + i);
+        Assert.True(clock.ElapsedMilliseconds < 250, $"500 log calls took {clock.ElapsedMilliseconds} ms: the caller must not do disk I/O");
+        Log.Flush();
+        var text = File.ReadAllText(Directory.GetFiles(_dir, "gameindex-*.log").Single());
+        Assert.Contains("line 0", text); Assert.Contains("line 499", text);
+        Assert.Equal(500, text.Split('\n', StringSplitOptions.RemoveEmptyEntries).Count(l => l.Contains("[INFO] line ")));
     }
 }

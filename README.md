@@ -268,3 +268,10 @@ and failure propagation (no hang, every caller gets the same error).
 * **Launch** no longer blocks the window (own STA thread, immediate message, repeated clicks ignored, timings in the log).
 * **Memory**: background bitmaps and the 6 MB crop buffer are recycled; nothing is built for games the selection only passes by (90 ms settle time, cancel-aware decode).
 * **Portable package**: `GameIndex.exe` (native launcher) + `Runtime\` + `Data\`. All user data lives in `Data\` (legacy folders are moved there on first start, nothing is deleted). CI builds, assembles and VERIFIES this layout.
+
+## Round 12: background pipeline replaced, smoother browsing
+* The CPU "cut-out" background of round 11 (decode 11 MB + copy 6 MB + new 6 MB bitmap on every selection, then GC) is gone. A hero is now analysed ONCE (`HeroProfile`: size + where the detail is, from a 320 px thumbnail,
+  stored in `Cache\hero-focus.json`), decoded ONCE at the window's pixel width into a `BitmapImage` and scaled by the GPU (`HeroImages`: 4 recent bitmaps, the neighbours of the selection are decoded in advance).
+  Switching games = placing an already decoded bitmap and fading; resizing = placing it again.
+* `Log` no longer writes to disk on the calling thread (one background writer, `Flush()` on exit); `HasHero` and Steam's logo position no longer touch the disk on the UI thread.
+* The platform entries in the left menu use the icon of the platform's own launcher (Steam, Epic, GOG, Ubisoft, EA, Battle.net, Rockstar, Riot) read from this computer; generic symbols remain for platforms without an installed launcher (e.g. Xbox).

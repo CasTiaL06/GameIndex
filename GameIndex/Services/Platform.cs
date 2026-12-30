@@ -1,4 +1,5 @@
 using GameIndex.Core;
+using GameIndex.Core.Integrations;
 using GameIndex.Core.Models;
 using Microsoft.Win32;
 using Windows.Storage;
@@ -146,9 +147,59 @@ public static class Platform
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr h);
 
     /// <summary>Extracts the icon resource at the largest available size (alpha preserved) - sharper than a shell thumbnail, which upscales small icons.</summary>
-    private static string? ExtractNativeIcon(Game g, string exe)
+    private static string? ExtractNativeIcon(Game g, string exe) => ExtractIconTo(exe, Path.Combine(AppHost.Instance.Paths.IconsDir, $"exe_{g.Id}.png"));
+
+    private static readonly HashSet<string> NoBrandIcon = new();
+
+    /// <summary>
+    /// The platform's own icon, taken from its launcher on THIS computer (Steam, Epic Games Launcher, Riot Client, Battle.net ...): the real brand mark, in the version the user has installed,
+    /// without GameIndex shipping anybody's trademark. Cached as a small PNG. Returns null when the launcher is not found (the menu then keeps its generic symbol).
+    /// </summary>
+    public static Task<string?> PlatformBrandIconAsync(string platformId, string iconsDir) => Task.Run(() =>
     {
-        var dest = Path.Combine(AppHost.Instance.Paths.IconsDir, $"exe_{g.Id}.png");
+        var dest = Path.Combine(iconsDir, $"platform_{platformId}.png");
+        if (File.Exists(dest)) return (string?)dest;
+        lock (NoBrandIcon) if (NoBrandIcon.Contains(platformId)) return null;          // not found earlier in this session: do not probe the disk again on every refresh
+        var exe = FindLauncherExe(platformId);
+        var icon = exe is null ? null : ExtractIconTo(exe, dest);
+        if (icon is null) lock (NoBrandIcon) NoBrandIcon.Add(platformId);
+        return icon;
+    });
+
+    private static string? FindLauncherExe(string platformId)
+    {
+        string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        string?[] candidates = platformId switch
+        {
+            PlatformIds.Steam => [SteamIntegration.FindSteamPath() is { } s ? Path.Combine(s, "steam.exe") : null, Path.Combine(pf86, "Steam", "steam.exe")],
+            PlatformIds.Epic => [Path.Combine(pf86, "Epic Games", "Launcher", "Portal", "Binaries", "Win32", "EpicGamesLauncher.exe"), Path.Combine(pf86, "Epic Games", "Launcher", "Portal", "Binaries", "Win64", "EpicGamesLauncher.exe")],
+            PlatformIds.Gog => [Path.Combine(pf86, "GOG Galaxy", "GalaxyClient.exe")],
+            PlatformIds.Ubisoft => [Path.Combine(pf86, "Ubisoft", "Ubisoft Game Launcher", "UbisoftConnect.exe"), Path.Combine(pf86, "Ubisoft", "Ubisoft Game Launcher", "upc.exe")],
+            PlatformIds.Ea => [Path.Combine(pf, "Electronic Arts", "EA Desktop", "EA Desktop", "EADesktop.exe"), Path.Combine(pf86, "Electronic Arts", "EA Desktop", "EA Desktop", "EADesktop.exe")],
+            PlatformIds.BattleNet => [Path.Combine(pf86, "Battle.net", "Battle.net Launcher.exe"), Path.Combine(pf86, "Battle.net", "Battle.net.exe")],
+            PlatformIds.Rockstar => [Path.Combine(pf, "Rockstar Games", "Launcher", "Launcher.exe")],
+            PlatformIds.Riot => [RiotClientFromInstalls(), @"C:\Riot Games\Riot Client\RiotClientServices.exe"],
+            _ => [],
+        };
+        return candidates.FirstOrDefault(c => !string.IsNullOrEmpty(c) && File.Exists(c));
+    }
+
+    private static string? RiotClientFromInstalls()
+    {
+        try
+        {
+            var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Riot Games", "RiotClientInstalls.json");
+            if (!File.Exists(file)) return null;
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+            foreach (var name in new[] { "rc_default", "rc_live" })
+                if (doc.RootElement.TryGetProperty(name, out var v) && v.GetString() is { Length: > 0 } path) return path.Replace('/', '\\');
+        }
+        catch { }
+        return null;
+    }
+
+    private static string? ExtractIconTo(string exe, string dest)
+    {
         foreach (var size in new[] { 256, 128, 64, 48 })
         {
             var icons = new IntPtr[1]; var ids = new int[1];

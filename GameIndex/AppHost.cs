@@ -66,5 +66,5 @@ public sealed class AppHost : IDisposable
         return Instance;
     }
 
-    public void Dispose() { Tracker.Dispose(); Discovery.Dispose(); Http.Dispose(); Db.MarkCleanShutdown(); }
+    public void Dispose() { Tracker.Dispose(); Discovery.Dispose(); Http.Dispose(); Db.MarkCleanShutdown(); Log.Info("GameIndex closed normally."); Log.Flush(); }
 }

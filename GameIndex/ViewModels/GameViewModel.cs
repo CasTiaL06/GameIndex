@@ -63,12 +63,31 @@ public sealed partial class GameViewModel : ObservableObject
     public ImageSource? BackgroundImage => Load(Model.BackgroundPath, ref _bgPath, ref _bg, HeroDecodeWidth, physical: true);
 
     /// <summary>The game has its own wide art on disk. (Checking this does not decode anything.)</summary>
-    public bool HasHero => !string.IsNullOrEmpty(Model.BackgroundPath) && File.Exists(Model.BackgroundPath);
+    public bool HasHero
+    {
+        get
+        {
+            var path = Model.BackgroundPath;
+            if (string.IsNullOrEmpty(path)) return false;
+            if (path != _heroCheckedPath) { _heroCheckedPath = path; _heroExists = File.Exists(path); }      // one disk check per picture, not four per selection
+            return _heroExists;
+        }
+    }
+    private string? _heroCheckedPath; private bool _heroExists;
 
     /// <summary>The separate logo layer that belongs on the hero image, and where Steam pins it.</summary>
     public ImageSource? LogoImage => Load(Model.LogoPath, ref _logoPath, ref _logo, 1280);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, LogoPosition> Placements = new();
-    public LogoPosition LogoPlacement => Model.PlatformId == PlatformIds.Steam ? Placements.GetOrAdd(Model.ExternalId, SteamIntegration.GetLogoPosition) : LogoPosition.Default;
+    public bool LogoPlacementKnown => Model.PlatformId != PlatformIds.Steam || Placements.ContainsKey(Model.ExternalId);
+    /// <summary>Steam's logo position when it has been read, otherwise the default. Never touches the disk.</summary>
+    public LogoPosition CachedLogoPlacement => Model.PlatformId == PlatformIds.Steam && Placements.TryGetValue(Model.ExternalId, out var p) ? p : LogoPosition.Default;
+    /// <summary>Reads Steam's logo position (registry + a small file) on a pool thread.</summary>
+    public Task LoadLogoPlacementAsync()
+    {
+        if (LogoPlacementKnown) return Task.CompletedTask;
+        var id = Model.ExternalId;
+        return Task.Run(() => Placements.GetOrAdd(id, SteamIntegration.GetLogoPosition));
+    }
     /// <summary>Cover (or icon) shown fitted, un-cropped, when the game has no background image.</summary>
     public ImageSource? ArtworkImage => Load(Model.CoverPath ?? Model.IconPath, ref _artPath, ref _art, 0);
     public ImageSource? IconImage => Load(Model.IconPath, ref _iconPath, ref _icon, 128);

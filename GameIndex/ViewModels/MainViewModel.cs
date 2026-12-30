@@ -16,6 +16,12 @@ public enum SortMode { RecentlyPlayed, Alphabetical, MostPlayed, LeastPlayed, Re
 /// <summary>Sidebar entry. In the compact (icon-only) sidebar labels and header texts are hidden, headers become thin dividers, and a tooltip names the item.</summary>
 public sealed partial class NavItem : ObservableObject
 {
+    /// <summary>The platform's own icon (from its launcher on this computer). When it is there it replaces the generic <see cref="Glyph"/>.</summary>
+    [ObservableProperty] private Microsoft.UI.Xaml.Media.ImageSource? _brandIcon;
+    public Visibility GlyphVisibility => !IsHeader && BrandIcon is null ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility BrandVisibility => !IsHeader && BrandIcon is not null ? Visibility.Visible : Visibility.Collapsed;
+    partial void OnBrandIconChanged(Microsoft.UI.Xaml.Media.ImageSource? value) { OnPropertyChanged(nameof(GlyphVisibility)); OnPropertyChanged(nameof(BrandVisibility)); }
+
     public NavItem(string key, string glyph, string label, bool isHeader = false) { Key = key; Glyph = glyph; Label = label; IsHeader = isHeader; }
     public string Key { get; }
     public string Glyph { get; }
@@ -140,6 +146,17 @@ public sealed partial class MainViewModel : ObservableObject
         target.Clear(); foreach (var i in list) target.Add(i);
     }
 
+    /// <summary>Gives every platform entry the icon of its own launcher (read from disk in the background; the generic symbol stays until it is there, or if there is none).</summary>
+    private async Task LoadBrandIconsAsync()
+    {
+        foreach (var item in NavItems.Where(n => n.Key.StartsWith("platform:", StringComparison.Ordinal)).ToList())
+        {
+            var path = await Platform.PlatformBrandIconAsync(item.Key["platform:".Length..], _h.Paths.IconsDir);
+            if (path is not null && NavItems.Contains(item))
+                item.BrandIcon = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path)) { DecodePixelWidth = 64 };
+        }
+    }
+
     /// <summary>One recognisable Segoe Fluent glyph per platform (they were all the same monitor). Platforms without a dedicated glyph keep the generic monitor.</summary>
     public static string PlatformGlyph(string platformId) => platformId switch
     {
@@ -160,6 +177,7 @@ public sealed partial class MainViewModel : ObservableObject
         var plats = games.GroupBy(g => g.PlatformId).Select(x => (Id: x.Key, Name: x.First().PlatformName)).OrderBy(x => x.Name).ToList();
         if (plats.Count > 0) { A("h1", "", "PLATFORMS", true); foreach (var p in plats) A("platform:" + p.Id, PlatformGlyph(p.Id), p.Name); }
         if (cats.Count > 0) { A("h2", "", "CATEGORIES", true); foreach (var c in cats) A("category:" + c, "\uE8EC", c); }
+        _ = LoadBrandIconsAsync();
     }
 
     private async Task ReloadGameAsync(long id)

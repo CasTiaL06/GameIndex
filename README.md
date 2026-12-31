@@ -275,3 +275,7 @@ and failure propagation (no hang, every caller gets the same error).
   Switching games = placing an already decoded bitmap and fading; resizing = placing it again.
 * `Log` no longer writes to disk on the calling thread (one background writer, `Flush()` on exit); `HasHero` and Steam's logo position no longer touch the disk on the UI thread.
 * The platform entries in the left menu use the icon of the platform's own launcher (Steam, Epic, GOG, Ubisoft, EA, Battle.net, Rockstar, Riot) read from this computer; generic symbols remain for platforms without an installed launcher (e.g. Xbox).
+
+## If the build says `HeroComposer.cs ... 'HeroBackdrop' does not contain a definition for ...`
+`GameIndex/Services/HeroComposer.cs` was deleted from the project, but unzipping a new version over an old checkout does not delete files. Delete it from the repository (`git rm GameIndex/GameIndex/Services/HeroComposer.cs`);
+the csproj also excludes it from compilation (`Compile Remove`), so a stale copy can no longer break the build.

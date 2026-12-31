@@ -35,6 +35,8 @@
   <ItemGroup>
     <!-- stale file from an older version, if still present in a checkout: never compile it -->
     <Compile Remove="Services\FloatingIconWindow.cs" />
+    <!-- files that were removed from the project: unzipping a new version over an old checkout does not delete them, and a stale copy would break the build -->
+    <Compile Remove="Services\HeroComposer.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\GameIndex.Core\GameIndex.Core.csproj" />
